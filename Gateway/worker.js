@@ -13,7 +13,7 @@ class GitHubContentError extends Error {
 }
 function gh(env,path,init={}) {
   return fetch("https://api.github.com/repos/"+repo+path,{
-    ...init, redirect:"manual", headers:{
+    cache:"no-store", ...init, redirect:"manual", headers:{
       Authorization:"Bearer "+env.GITHUB_TOKEN,
       Accept:"application/vnd.github+json",
       "X-GitHub-Api-Version":"2022-11-28",

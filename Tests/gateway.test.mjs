@@ -33,6 +33,8 @@ test("fixed files, sanitized report and retry",async(t)=>{
   t.mock.method(globalThis,"fetch",async(url,init)=>{
     calls.push({url,method:init.method||"GET"});
     assert.equal(init.headers.Authorization,"Bearer fake");
+    assert.equal(init.cache,"no-store");
+    assert.equal(init.redirect,"manual");
     if(url.includes("/contents/")) return Response.json({type:"file",encoding:"base64",size:3,content:"YWJj"});
     if(url.includes("/issues?")) return Response.json(saved?[saved]:[]);
     const x=JSON.parse(init.body);saved={...x,number:42};return Response.json(saved,{status:201});
