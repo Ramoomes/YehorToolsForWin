@@ -22,6 +22,12 @@ test("schema and size",async()=>{
   assert.equal((await worker.fetch(post(report,"text/plain"),env)).status,415);
   assert.equal((await worker.fetch(get("/contents/README.md"),env)).status,404);
 });
+test("GitHub content failure exposes only the upstream status",async(t)=>{
+  t.mock.method(globalThis,"fetch",async()=>new Response("private response",{status:404}));
+  const response=await worker.fetch(get("/bootstrap.ps1"),env);
+  assert.equal(response.status,502);
+  assert.deepEqual(await response.json(),{error:"github-content-failed",upstreamStatus:404});
+});
 test("fixed files, sanitized report and retry",async(t)=>{
   const calls=[];let saved;
   t.mock.method(globalThis,"fetch",async(url,init)=>{

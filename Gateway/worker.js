@@ -5,6 +5,12 @@ const actions = new Set(["install", "launch", "session"]);
 const statuses = new Set(["ok", "skipped", "error"]);
 const codes = new Set(["already-present","folder-exists","verified-path","download-failed","hash-failed","install-failed","verify-failed","process-started","launch-failed","not-found","unexpected"]);
 const json = (data, status=200) => Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+class GitHubContentError extends Error {
+  constructor(status) {
+    super("GitHub content request failed");
+    this.status = status;
+  }
+}
 function gh(env,path,init={}) {
   return fetch("https://api.github.com/repos/"+repo+path,{
     ...init, redirect:"error", headers:{
@@ -18,7 +24,7 @@ function gh(env,path,init={}) {
 }
 async function content(env,path) {
   const response = await gh(env,"/contents/"+path+"?ref="+env.RELEASE_REF);
-  if (!response.ok) throw new Error("upstream");
+  if (!response.ok) throw new GitHubContentError(response.status);
   const item = await response.json();
   if (item.type!=="file"||item.encoding!=="base64"||item.size>131072) throw new Error("invalid file");
   const b64=item.content.replace(/\s/g,"");
@@ -103,6 +109,11 @@ export default {
         return json({accepted:true,issue:issue.number},201);
       }
       return json({error:"not-found"},404);
-    } catch { return json({error:"gateway-failed"},502); }
+    } catch (error) {
+      if (error instanceof GitHubContentError) {
+        return json({error:"github-content-failed",upstreamStatus:error.status},502);
+      }
+      return json({error:"gateway-failed"},502);
+    }
   }
 };
