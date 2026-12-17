@@ -10,3 +10,8 @@ Worker: https://yehortools-gateway.ordo-bot.workers.dev/
 - Bootstrap сохраняет файлы, сверяет SHA-256 из того же HTTPS-канала: это проверка целостности, не независимая цифровая подпись. Не обходить Execution Policy. Однострочная команда после приёмки.
 - До публикации проверить обе архитектуры Windows, отказ по невалидным/слишком большим данным, отсутствие binding, GitHub read и тестовый Issue.
 Документация: https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/ и https://docs.github.com/en/rest/repos/contents
+
+## Alpha 2: контролируемое развёртывание
+Rate-limit binding не настраивается в обычном редакторе Dashboard: использовать Wrangler >=4.36.0 с конфигурацией Gateway/wrangler.jsonc. keep_vars=true сохраняет существующие обычные переменные; существующий секрет не заменять. Перед deploy убедиться, что выбран правильный Cloudflare аккаунт/Worker. После deploy добавить RELEASE_REF как Text, указав SHA проверяемого коммита; для лабораторного теста alpha допускается только явное решение владельца. Проверка / должна показать configured=true, releaseReady=true, reportLimiter=true; это ещё не подтверждает GitHub API. Проверить /bundle (GET) и тестовый POST /report. Без limiter рабочие маршруты закрыты.
+
+Повторный отчёт с тем же UUID и содержимым ищется среди 50 последних Issues перед созданием. Это best-effort, не атомарно и не строгая дедупликация. Отчёты с ошибками HTTP 400/413/415 остаются в локальной папке Rejected, остальные могут повторяться. Пакеты устанавливаются только после подтверждения. Для лабораторного запуска скачивать bootstrap на диск, не выполнять через IEX и не отключать Execution Policy.

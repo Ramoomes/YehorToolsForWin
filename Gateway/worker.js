@@ -63,7 +63,7 @@ export default {
   async fetch(request,env) {
     const path=new URL(request.url).pathname;
     const ready=Boolean(env.GITHUB_TOKEN && /^[a-f0-9]{40}$/.test(env.RELEASE_REF||""));
-    if(request.method==="GET"&&path==="/") return json({service:"YehorToolsForWin",version:"0.1-alpha",status:"online",configured:Boolean(env.GITHUB_TOKEN),releaseReady:ready,reportLimiter:Boolean(env.REPORT_LIMITER)});
+    if(request.method==="GET"&&path==="/") return json({service:"YehorToolsForWin",version:"0.1-alpha.2",status:"online",configured:Boolean(env.GITHUB_TOKEN),releaseReady:ready,reportLimiter:Boolean(env.REPORT_LIMITER)});
     if(!ready) return json({error:"release-not-configured"},503);
     try {
       if(request.method==="GET"&&path==="/bootstrap.ps1") {
@@ -80,11 +80,18 @@ export default {
       if(request.method==="POST"&&path==="/report") {
         if (!env.REPORT_LIMITER) return json({error:"reporting-disabled"},503);
         if (!(await limited(env,request,"report"))) return json({error:"rate-limit"},429);
+        if (!(request.headers.get("content-type")||"").toLowerCase().startsWith("application/json")) return json({error:"invalid-content-type"},415);
+        if (Number(request.headers.get("content-length")||0)>16384) return json({error:"report-too-large"},413);
         let report;
         try { report=sanitize(await readSmall(request)); } catch { return json({error:"invalid-report"},400); }
         const failed=report.operations.some(o=>o.status==="error");
         const title="YTF "+(failed?"error":"result")+" "+report.id;
         const body="Автоматический отчёт (непроверенные клиентские данные).\n\n"+JSON.stringify(report,null,2);
+        // Best effort: recover lost acknowledgements from recent issues; not atomic.
+        const recent=await gh(env,"/issues?state=all&sort=created&direction=desc&per_page=50");
+        if(!recent.ok) return json({error:"github-report-lookup-failed"},502);
+        const previous=(await recent.json()).find(i=>!i.pull_request && i.title===title && i.body===body);
+        if(previous) return json({accepted:true,issue:previous.number,duplicate:true});
         const result=await gh(env,"/issues",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title,body})});
         if(result.status!==201) return json({error:"github-report-failed"},502);
         const issue=await result.json();

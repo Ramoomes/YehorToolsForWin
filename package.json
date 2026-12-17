@@ -1,0 +1,8 @@
+{
+  "name": "yehortools-gateway-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test Tests/gateway.test.mjs"
+  }
+}

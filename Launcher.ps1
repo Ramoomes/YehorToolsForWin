@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param([ValidatePattern('^[a-f0-9]{40}$')][string]$Revision = ('0' * 40), [switch]$SelfTest)
 $ErrorActionPreference = 'Stop'
-$version = '0.1.0-alpha.1'
+$version = '0.1.0-alpha.2'
 $gateway = 'https://yehortools-gateway.ordo-bot.workers.dev'
 $catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Catalog\apps.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $catalog = @($catalog)
@@ -19,7 +19,8 @@ if ($SelfTest) {
 $os = Get-CimInstance Win32_OperatingSystem
 $cpu = @(Get-CimInstance Win32_Processor)[0]
 $build = [int]$os.BuildNumber
-$arch = if ([Environment]::Is64BitOperatingSystem -and [int]$cpu.Architecture -eq 9) { 'x64' } elseif (-not [Environment]::Is64BitOperatingSystem -and [int]$cpu.Architecture -in 0,9) { 'x86' } else { 'unsupported' }
+$nativeArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+$arch = if ($nativeArch -eq 'ARM64' -or $nativeArch -eq 'ARM') { 'unsupported' } elseif ([Environment]::Is64BitOperatingSystem -and [int]$cpu.Architecture -eq 9) { 'x64' } elseif (-not [Environment]::Is64BitOperatingSystem -and [int]$cpu.Architecture -in 0,9) { 'x86' } else { 'unsupported' }
 if ($os.ProductType -ne 1 -or $os.Version -notlike '10.0.*' -or $build -ge 22000 -or $build -lt 10240 -or $arch -eq 'unsupported') {
     Write-Host 'Поддерживается только Windows 10 x86/x64.' -ForegroundColor Yellow
     return
@@ -88,6 +89,7 @@ function Select-Apps($Apps) {
 function Install-App($App) {
     $folder = Join-Path $root $App.id
     $tmp = $null
+    $staging = $null
     $stage = 'download'
     try {
         if (Find-App $App) { Add-Result $App.id 'install' 'skipped' 'already-present'; return }
@@ -101,7 +103,12 @@ function Install-App($App) {
         $stage = 'install'
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         if ($App.kind -eq 'zip') {
-            Expand-Archive -LiteralPath $tmp -DestinationPath $folder -ErrorAction Stop
+            $staging = Join-Path $root ('.ytf-' + [guid]::NewGuid().ToString('N'))
+            Expand-Archive -LiteralPath $tmp -DestinationPath $staging -ErrorAction Stop
+            $matches = @(Get-ChildItem -LiteralPath $staging -Filter $App.exe -File)
+            if ($matches.Count -ne 1) { throw 'Unexpected archive layout' }
+            if (Test-Path -LiteralPath $folder) { throw 'Destination already exists' }
+            [IO.Directory]::Move($staging,$folder)
         } elseif ($App.kind -eq 'msi') {
             $installerArgs = '/i "' + $tmp + '" /passive /norestart INSTALLDIR="' + $folder + '"'
             $p = Start-Process -FilePath msiexec.exe -ArgumentList $installerArgs -Wait -PassThru
@@ -115,6 +122,7 @@ function Install-App($App) {
         Write-Host "Ошибка: $($App.name), этап $stage. Продолжаем независимые операции." -ForegroundColor Yellow
         Add-Result $App.id 'install' 'error' ($stage + '-failed')
     } finally {
+        if ($staging -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
         if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
     }
 }
@@ -125,8 +133,20 @@ function Send-Pending {
             if ($file.Length -gt 16384) { continue }
             $body = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
             $answer = Invoke-RestMethod -Uri "$gateway/report" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 15
-            if ($answer.accepted -eq $true) { Remove-Item -LiteralPath $file.FullName -Force; Write-Host "Отчёт отправлен: #$($answer.issue)" }
-        } catch { Write-Host 'Отчёт сохранён локально; отправка повторится при следующем запуске.'; break }
+            if ($answer.accepted -eq $true -and [int]$answer.issue -gt 0) { Remove-Item -LiteralPath $file.FullName -Force; Write-Host "Отчёт отправлен: #$($answer.issue)" } else { throw 'Missing delivery receipt' }
+        } catch {
+            $httpCode = 0
+            if ($_.Exception.Response -and $_.Exception.Response.StatusCode) { $httpCode = [int]$_.Exception.Response.StatusCode }
+            if ($httpCode -in 400,413,415) {
+                $rejected = Join-Path $state 'Rejected'
+                New-Item -ItemType Directory -Path $rejected -Force | Out-Null
+                Move-Item -LiteralPath $file.FullName -Destination (Join-Path $rejected $file.Name) -ErrorAction Stop
+                Write-Host 'Отчёт отклонён шлюзом; сохранён локально для проверки.'
+                continue
+            }
+            Write-Host 'Отчёт сохранён локально; отправка повторится при следующем запуске.'
+            break
+        }
     }
 }
 function Save-Report {
@@ -136,7 +156,9 @@ function Save-Report {
     $json = $report | ConvertTo-Json -Depth 5
     Set-Content -LiteralPath (Join-Path $state 'LastReport.json') -Value $json -Encoding UTF8
     if ($reportEnabled -and $Revision -ne ('0' * 40)) {
-        Set-Content -LiteralPath (Join-Path $pending "$id.json") -Value $json -Encoding UTF8
+        $part = Join-Path $pending "$id.tmp"
+        Set-Content -LiteralPath $part -Value $json -Encoding UTF8
+        Move-Item -LiteralPath $part -Destination (Join-Path $pending "$id.json")
         Send-Pending
     }
     $results.Clear()
@@ -154,8 +176,7 @@ try {
                 if ($selected.Count -gt 0) {
                     Write-Host ('Установка: ' + (($selected | ForEach-Object { $_.name }) -join ', '))
                     if ((Read-Host 'Введите 1 для подтверждения') -eq '1') {
-                        foreach ($app in $selected) { Install-App $app }
-                        Save-Report
+                        foreach ($app in $selected) { Install-App $app; Save-Report }
                     }
                 }
             }
@@ -166,6 +187,7 @@ try {
                     $app = $catalog[$n-1]; $exe = Find-App $app
                     if ($exe) { try { Start-Process -FilePath $exe -ErrorAction Stop; Add-Result $app.id 'launch' 'ok' 'process-started' } catch { Add-Result $app.id 'launch' 'error' 'launch-failed' } }
                     else { Write-Host 'Программа не найдена.'; Add-Result $app.id 'launch' 'skipped' 'not-found' }
+                    Save-Report
                 }
             }
             '3' {
