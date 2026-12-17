@@ -9,6 +9,8 @@
 
 Первый релиз и текущая разработка — исключительно Windows 10, обязательно x64 и x86 (32-bit), Windows PowerShell 5.1. Windows 11, 7 и 8.1 — отдельные будущие модули. Общий лаунчер определяет ОС и её архитектуру, показывает выбор модулей и блокирует несовместимые действия. Переустановка Windows исключена из текущего проекта.
 
-Документы: [IDEAS](IDEAS.md) · [ROADMAP](ROADMAP.md) · [STATUS](STATUS.md) · [AGENTS](AGENTS.md) · [CHANGELOG](CHANGELOG.md).
+Начало новой сессии: [HANDOFF.md](HANDOFF.md).
+
+Документы: [IDEAS](IDEAS.md) · [ROADMAP](ROADMAP.md) · [STATUS](STATUS.md) · [AGENTS](AGENTS.md) · [CHANGELOG](CHANGELOG.md) · [PRESET-RULES](PRESET-RULES.md).
 
 Репозиторий публичный. Не хранить пароли, токены, персональные данные и диагностические отчёты с чужих ПК. Рабочего релиза пока нет.
