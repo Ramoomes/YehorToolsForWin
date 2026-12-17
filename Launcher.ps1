@@ -4,7 +4,8 @@ param([ValidatePattern('^[a-f0-9]{40}$')][string]$Revision = ('0' * 40), [switch
 $ErrorActionPreference = 'Stop'
 $version = '0.1.0-alpha.1'
 $gateway = 'https://yehortools-gateway.ordo-bot.workers.dev'
-$catalog = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Catalog\apps.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
+$catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Catalog\apps.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$catalog = @($catalog)
 if ($SelfTest) {
     foreach ($p in $catalog) {
         foreach ($a in @('x86','x64')) {
