@@ -34,7 +34,10 @@ test("fixed files, sanitized report and retry",async(t)=>{
   const b=await(await worker.fetch(get("/bundle"),env)).json();
   assert.equal(b.revision,ref);assert.equal(Object.keys(b.files).length,2);
   assert.equal(b.files["Launcher.ps1"].sha256,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-  assert.equal((await worker.fetch(get("/bootstrap.ps1"),env)).status,200);
+  const bootstrap=await worker.fetch(get("/bootstrap.ps1"),env);
+  assert.equal(bootstrap.status,200);
+  assert.equal(bootstrap.headers.get("X-YTF-SHA256"),b.files["Launcher.ps1"].sha256);
+  assert.equal(await bootstrap.text(),"abc");
   assert.equal((await worker.fetch(post({...report,secret:"do-not-include"}),env)).status,201);
   assert.ok(!saved.body.includes("do-not-include"));
   assert.equal((await(await worker.fetch(post(),env)).json()).duplicate,true);

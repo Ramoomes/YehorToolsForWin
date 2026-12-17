@@ -69,7 +69,12 @@ export default {
       if(request.method==="GET"&&path==="/bootstrap.ps1") {
         if (!(await limited(env,request,"download"))) return json({error:"rate-limit-or-disabled"},429);
         const f=await content(env,"Bootstrap.ps1");
-        return new Response(Uint8Array.from(atob(f.content),c=>c.charCodeAt(0)),{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+        return new Response(Uint8Array.from(atob(f.content),c=>c.charCodeAt(0)),{headers:{
+          "Content-Type":"text/plain; charset=utf-8",
+          "Cache-Control":"no-store",
+          "X-Content-Type-Options":"nosniff",
+          "X-YTF-SHA256":f.sha256
+        }});
       }
       if(request.method==="GET"&&path==="/bundle") {
         if (!(await limited(env,request,"bundle"))) return json({error:"rate-limit-or-disabled"},429);

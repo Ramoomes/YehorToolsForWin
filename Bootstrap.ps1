@@ -1,4 +1,6 @@
 ﻿#requires -Version 5.1
+param([switch]$SelfTest)
+
 $ErrorActionPreference = 'Stop'
 $gateway = 'https://yehortools-gateway.ordo-bot.workers.dev'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -17,7 +19,7 @@ try {
         if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $item.sha256) { throw 'Release integrity check failed' }
     }
     Write-Host "Ревизия: $($bundle.revision)"
-    & (Join-Path $dir 'Launcher.ps1') -Revision $bundle.revision
+    & (Join-Path $dir 'Launcher.ps1') -Revision $bundle.revision -SelfTest:$SelfTest
 } finally {
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 }
