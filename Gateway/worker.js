@@ -1,0 +1,96 @@
+const repo = "Ramoomes/YehorToolsForWin";
+const allowedFiles = ["Launcher.ps1", "Catalog/apps.json"];
+const appIds = new Set(["7zip", "sumatra", "notepadpp", "core"]);
+const actions = new Set(["install", "launch", "session"]);
+const statuses = new Set(["ok", "skipped", "error"]);
+const codes = new Set(["already-present","folder-exists","verified-path","download-failed","hash-failed","install-failed","verify-failed","process-started","launch-failed","not-found","unexpected"]);
+const json = (data, status=200) => Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+function gh(env,path,init={}) {
+  return fetch("https://api.github.com/repos/"+repo+path,{
+    ...init, redirect:"error", headers:{
+      Authorization:"Bearer "+env.GITHUB_TOKEN,
+      Accept:"application/vnd.github+json",
+      "X-GitHub-Api-Version":"2022-11-28",
+      "User-Agent":"YehorTools-Gateway",
+      ...(init.headers||{})
+    }
+  });
+}
+async function content(env,path) {
+  const response = await gh(env,"/contents/"+path+"?ref="+env.RELEASE_REF);
+  if (!response.ok) throw new Error("upstream");
+  const item = await response.json();
+  if (item.type!=="file"||item.encoding!=="base64"||item.size>131072) throw new Error("invalid file");
+  const b64=item.content.replace(/\s/g,"");
+  const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+  const sha=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+  return {content:b64,sha256:sha};
+}
+async function limited(env,request,key) {
+  if (!env.REPORT_LIMITER) return false;
+  const ip=request.headers.get("CF-Connecting-IP")||"unknown";
+  return (await env.REPORT_LIMITER.limit({key:key+":ip:"+ip})).success &&
+         (await env.REPORT_LIMITER.limit({key:key+":global"})).success;
+}
+async function readSmall(request) {
+  const reader=request.body?.getReader();
+  if (!reader) throw new Error("empty");
+  let size=0; const chunks=[];
+  for (;;) {
+    const {value,done}=await reader.read();
+    if(done) break;
+    size+=value.length;
+    if(size>16384) { await reader.cancel(); throw new Error("too large"); }
+    chunks.push(value);
+  }
+  const all=new Uint8Array(size); let off=0;
+  for(const chunk of chunks){all.set(chunk,off);off+=chunk.length;}
+  return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(all));
+}
+function sanitize(r) {
+  if (!r || typeof r!=="object" || typeof r.id!=="string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(r.id) ||
+      typeof r.revision!=="string" || !/^[a-f0-9]{40}$/.test(r.revision) || typeof r.version!=="string" || !/^0\.1\.\d{1,3}-alpha\.\d{1,3}$/.test(r.version) ||
+      !["x86","x64"].includes(r.arch)||!Number.isInteger(r.build)||r.build<10240||r.build>=22000||
+      !Array.isArray(r.operations)||r.operations.length<1||r.operations.length>40) throw new Error("schema");
+  const operations=r.operations.map(o=>{
+    if (!o||!appIds.has(o.app)||!actions.has(o.action)||!statuses.has(o.status)||
+        !(codes.has(o.code)|| (typeof o.code==="string" && /^msi--?\d{1,10}$/.test(o.code)))) throw new Error("operation");
+    return {app:o.app,action:o.action,status:o.status,code:o.code};
+  });
+  return {id:r.id,version:r.version,revision:r.revision,arch:r.arch,build:r.build,operations};
+}
+export default {
+  async fetch(request,env) {
+    const path=new URL(request.url).pathname;
+    const ready=Boolean(env.GITHUB_TOKEN && /^[a-f0-9]{40}$/.test(env.RELEASE_REF||""));
+    if(request.method==="GET"&&path==="/") return json({service:"YehorToolsForWin",version:"0.1-alpha",status:"online",configured:Boolean(env.GITHUB_TOKEN),releaseReady:ready,reportLimiter:Boolean(env.REPORT_LIMITER)});
+    if(!ready) return json({error:"release-not-configured"},503);
+    try {
+      if(request.method==="GET"&&path==="/bootstrap.ps1") {
+        if (!(await limited(env,request,"download"))) return json({error:"rate-limit-or-disabled"},429);
+        const f=await content(env,"Bootstrap.ps1");
+        return new Response(Uint8Array.from(atob(f.content),c=>c.charCodeAt(0)),{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+      }
+      if(request.method==="GET"&&path==="/bundle") {
+        if (!(await limited(env,request,"bundle"))) return json({error:"rate-limit-or-disabled"},429);
+        const files={};
+        for(const name of allowedFiles) files[name]=await content(env,name);
+        return json({revision:env.RELEASE_REF,files});
+      }
+      if(request.method==="POST"&&path==="/report") {
+        if (!env.REPORT_LIMITER) return json({error:"reporting-disabled"},503);
+        if (!(await limited(env,request,"report"))) return json({error:"rate-limit"},429);
+        let report;
+        try { report=sanitize(await readSmall(request)); } catch { return json({error:"invalid-report"},400); }
+        const failed=report.operations.some(o=>o.status==="error");
+        const title="YTF "+(failed?"error":"result")+" "+report.id;
+        const body="Автоматический отчёт (непроверенные клиентские данные).\n\n"+JSON.stringify(report,null,2);
+        const result=await gh(env,"/issues",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title,body})});
+        if(result.status!==201) return json({error:"github-report-failed"},502);
+        const issue=await result.json();
+        return json({accepted:true,issue:issue.number},201);
+      }
+      return json({error:"not-found"},404);
+    } catch { return json({error:"gateway-failed"},502); }
+  }
+};

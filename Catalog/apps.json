@@ -1,0 +1,65 @@
+[
+  {
+    "id": "7zip",
+    "name": "7-Zip",
+    "group": "basic",
+    "description": "Упаковка и распаковка архивов.",
+    "version": "26.06",
+    "license": "LGPL/BSD/unRAR restrictions",
+    "source": "https://www.7-zip.org/",
+    "kind": "msi",
+    "exe": "7zFM.exe",
+    "variants": {
+      "x86": {
+        "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606.msi",
+        "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187"
+      },
+      "x64": {
+        "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi",
+        "sha256": "6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f"
+      }
+    }
+  },
+  {
+    "id": "sumatra",
+    "name": "SumatraPDF",
+    "group": "basic",
+    "description": "Лёгкое чтение PDF и электронных книг.",
+    "version": "3.6.1",
+    "license": "GPL-3.0/BSD-2-Clause",
+    "source": "https://www.sumatrapdfreader.org/download-free-pdf-viewer",
+    "kind": "zip",
+    "exe": "SumatraPDF*.exe",
+    "variants": {
+      "x86": {
+        "url": "https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1.zip",
+        "sha256": "670e694a5c91633d28ab0df689b4dbf92021183cfe82270ae552cb617a0a07ed"
+      },
+      "x64": {
+        "url": "https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1-64.zip",
+        "sha256": "98b33a518d42986856d225064b0cd2d3643ecf78cbf84ab873d26cc51877a544"
+      }
+    }
+  },
+  {
+    "id": "notepadpp",
+    "name": "Notepad++",
+    "group": "recommended",
+    "description": "Редактирование текста и конфигураций.",
+    "version": "8.9.9.1",
+    "license": "GPL-3.0",
+    "source": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/tag/v8.9.9.1",
+    "kind": "zip",
+    "exe": "notepad++.exe",
+    "variants": {
+      "x86": {
+        "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.zip",
+        "sha256": "7b48fceec762e80c2bc781a59739403f7af8b6136ed0ffc369a2680c535ab78a"
+      },
+      "x64": {
+        "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip",
+        "sha256": "cbcefa34677e10fe6dd19802f7d6b3b9860cd6de62afeaae7680e09c51b47779"
+      }
+    }
+  }
+]

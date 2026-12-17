@@ -13,4 +13,4 @@
 
 Документы: [IDEAS](IDEAS.md) · [ROADMAP](ROADMAP.md) · [STATUS](STATUS.md) · [AGENTS](AGENTS.md) · [CHANGELOG](CHANGELOG.md) · [PRESET-RULES](PRESET-RULES.md).
 
-Репозиторий публичный. Не хранить пароли, токены, персональные данные и диагностические отчёты с чужих ПК. Рабочего релиза пока нет.
+Репозиторий приватный. Не хранить пароли, токены, персональные данные и диагностические отчёты с чужих ПК. Первый код v0.1 alpha.1 добавлен; проверенного релиза нет. См. [TESTING.md](TESTING.md) и [Gateway/README.md](Gateway/README.md).

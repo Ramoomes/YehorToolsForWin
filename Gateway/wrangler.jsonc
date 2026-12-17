@@ -1,0 +1,15 @@
+{
+  "name": "yehortools-gateway",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-17",
+  "ratelimits": [
+    {
+      "name": "REPORT_LIMITER",
+      "namespace_id": "721901",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
+    }
+  ]
+}
