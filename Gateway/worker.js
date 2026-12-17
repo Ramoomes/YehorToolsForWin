@@ -6,14 +6,14 @@ const statuses = new Set(["ok", "skipped", "error"]);
 const codes = new Set(["already-present","folder-exists","verified-path","download-failed","hash-failed","install-failed","verify-failed","process-started","launch-failed","not-found","unexpected"]);
 const json = (data, status=200) => Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 class GitHubContentError extends Error {
-  constructor(status) {
-    super("GitHub content request failed");
+  constructor(code,status) {
+    super(code);
     this.status = status;
   }
 }
 function gh(env,path,init={}) {
   return fetch("https://api.github.com/repos/"+repo+path,{
-    ...init, redirect:"error", headers:{
+    ...init, redirect:"manual", headers:{
       Authorization:"Bearer "+env.GITHUB_TOKEN,
       Accept:"application/vnd.github+json",
       "X-GitHub-Api-Version":"2022-11-28",
@@ -23,8 +23,16 @@ function gh(env,path,init={}) {
   });
 }
 async function content(env,path) {
-  const response = await gh(env,"/contents/"+path+"?ref="+env.RELEASE_REF);
-  if (!response.ok) throw new GitHubContentError(response.status);
+  if (typeof env.GITHUB_TOKEN!=="string" || !/^[\x21-\x7e]+$/.test(env.GITHUB_TOKEN)) {
+    throw new GitHubContentError("github-authorization-format");
+  }
+  let response;
+  try {
+    response = await gh(env,"/contents/"+path+"?ref="+env.RELEASE_REF);
+  } catch {
+    throw new GitHubContentError("github-request-failed");
+  }
+  if (!response.ok) throw new GitHubContentError("github-content-failed",response.status);
   const item = await response.json();
   if (item.type!=="file"||item.encoding!=="base64"||item.size>131072) throw new Error("invalid file");
   const b64=item.content.replace(/\s/g,"");
@@ -111,7 +119,7 @@ export default {
       return json({error:"not-found"},404);
     } catch (error) {
       if (error instanceof GitHubContentError) {
-        return json({error:"github-content-failed",upstreamStatus:error.status},502);
+        return json({error:error.message,upstreamStatus:error.status},502);
       }
       return json({error:"gateway-failed"},502);
     }
