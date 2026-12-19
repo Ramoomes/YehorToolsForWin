@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
-    [ValidateSet('Interactive', 'Diagnose', 'DeepDiagnose', 'Plan', 'Apply', 'Restore', 'Export', 'Send', 'CheckUpdate', 'Baseline', 'Compare', 'History', 'Maintenance', 'SelfTest')]
+    [ValidateSet('Interactive', 'Diagnose', 'DeepDiagnose', 'Plan', 'Apply', 'Restore', 'Export', 'Send', 'CheckUpdate', 'Baseline', 'Compare', 'History', 'Reports', 'Maintenance', 'SelfTest')]
     [string]$Mode = 'Interactive',
     [ValidateSet('Auto', 'Standard', 'Lightweight', 'Legacy', 'Custom')]
     [string]$Preset = 'Auto',
@@ -16,6 +16,7 @@ param(
     [string]$TempName,
     [switch]$ApproveMaintenance,
     [switch]$ComponentHealth,
+    [switch]$UpdateHealth,
     [switch]$ShowSummary,
     [ValidateSet('Home','Recovery','Preferences')][string]$StartPage = 'Home',
     [switch]$AllowConditional,
@@ -88,6 +89,7 @@ $platform = Get-YtfPlatform
 if (-not $platform.Supported) { throw "Целевая система Windows 10 x86/x64. Обнаружено: $($platform.Family) $($platform.Architecture)." }
 if (-not $StateRoot) { $StateRoot = Join-Path $env:LOCALAPPDATA 'YehorToolsForWin/Setup' }
 $state = [IO.Path]::GetFullPath($StateRoot)
+if ($Mode -eq 'Reports') { Show-YtfLocalReports $state $ReportPath; return }
 if ($Mode -eq 'History') { Get-YtfHistory $state (Get-YtfOwner); return }
 if ($Mode -eq 'Restore') {
     $owner = Get-YtfOwner
@@ -121,7 +123,7 @@ if ($Mode -eq 'Diagnose') {
     else { $quick }
     return
 }
-if ($Mode -eq 'DeepDiagnose') { Get-YtfExtendedDiagnostics $platform -ComponentHealth:$ComponentHealth; return }
+if ($Mode -eq 'DeepDiagnose') { Get-YtfExtendedDiagnostics $platform -ComponentHealth:$ComponentHealth -UpdateHealth:$UpdateHealth; return }
 if ($Mode -in @('Baseline', 'Compare')) {
     $problems = New-Object 'System.Collections.Generic.List[object]'
     $metrics = Get-YtfMetrics $problems -Samples $Samples

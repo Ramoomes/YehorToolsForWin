@@ -21,11 +21,9 @@ const releases = [
 ];
 const expectedRef = /^[a-f0-9]{40}$/;
 const appIds = new Set(["7zip", "sumatra", "notepadpp", "core"]);
-const alpha6AppIds = new Set([...appIds, "firefox-esr", "libreoffice", "vlc", "windirstat", "coreinfo"]);
 const actions = new Set(["install", "launch", "session"]);
 const statuses = new Set(["ok", "skipped", "error"]);
 const codes = new Set(["already-present","folder-exists","verified-path","download-failed","hash-failed","install-failed","verify-failed","process-started","launch-failed","not-found","unexpected"]);
-const alpha6Codes = new Set([...codes, "unsupported", "requires-admin", "prepare-failed", "restart-required"]);
 const json = (data, status=200) => Response.json(data,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 class GitHubContentError extends Error {
   constructor(code,status) {
@@ -88,13 +86,10 @@ function sanitize(r) {
       typeof r.revision!=="string" || !/^[a-f0-9]{40}$/.test(r.revision) || typeof r.version!=="string" || !/^0\.1\.\d{1,3}-alpha\.\d{1,3}$/.test(r.version) ||
       !["x86","x64"].includes(r.arch)||!Number.isInteger(r.build)||r.build<10240||r.build>=22000||
       !Array.isArray(r.operations)||r.operations.length<1||r.operations.length>40) throw new Error("schema");
-  const modern = r.version === alpha6Version;
-  if (modern && r.consent !== true) throw new Error("consent");
-  const allowedApps = modern ? alpha6AppIds : appIds;
-  const allowedCodes = modern ? alpha6Codes : codes;
+  if (r.version === alpha6Version) throw new Error("catalog-report-endpoint");
   const operations=r.operations.map(o=>{
-    if (!o||!allowedApps.has(o.app)||!actions.has(o.action)||!statuses.has(o.status)||
-        !(allowedCodes.has(o.code)|| (typeof o.code==="string" && /^msi--?\d{1,10}$/.test(o.code)))) throw new Error("operation");
+    if (!o||!appIds.has(o.app)||!actions.has(o.action)||!statuses.has(o.status)||
+        !(codes.has(o.code)|| (typeof o.code==="string" && /^msi--?\d{1,10}$/.test(o.code)))) throw new Error("operation");
     return {app:o.app,action:o.action,status:o.status,code:o.code};
   });
   return {id:r.id,version:r.version,revision:r.revision,arch:r.arch,build:r.build,operations};

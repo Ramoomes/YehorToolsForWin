@@ -1,20 +1,20 @@
 {
   "Version": "0.1.0-alpha.6",
   "Files": {
-    "Launcher.ps1": "9cb5781abe3032685e834d22633a7ff851376e1a80ae8493b11b4a77fee84913",
-    "Catalog/apps.json": "11e1b4f270128f87282102df1d0be67e0578554eb53f4e3ebc6302eb1e3a9ce5",
-    "YehorSetup.ps1": "4abc2f711aa1a8793f6c045547f70f9a2c3763b5c960f9559eb9cfdb212cf516",
+    "Launcher.ps1": "9137d1576987411251c29afdacf89e6bc1c1c8cfb483207bde17d91c6bc968e7",
+    "Catalog/apps.json": "4f11e3c6fb5b0365be709a516616e5389ec0cef0d47c68fb0b9258e965c06d80",
+    "YehorSetup.ps1": "d82d6a36e6da7ab26f6a7428729e1eb2cc7a78c62dd3372b685f76df996a07d3",
     "Restore-YehorSetup.ps1": "e3f99cfa8af9639d34a29a2da1e18b126536bba63d335edfb9c29764b280469e",
     "Setup/Platform.ps1": "9d9643184237c85fdc1d208bb93252c8e0b5be14e1d0fc2c3798485a04ff2c91",
     "Setup/Adapters.ps1": "11a4d5595a5101eb1c2b2a89f6c9ef3992c9eb40978b64b26644fb6e5d6dccec",
     "Setup/Engine.ps1": "5648c2f56f39c4510376deb2381805b3e11bbdb29ae0a577fe5783c135179cf2",
     "Setup/Catalog.ps1": "0e9db6bd2c1deefb589d36345b9a8399b31ab91f651a4c3e3c21939f91e7624e",
-    "Setup/Diagnostics.ps1": "5d860d64d45378d7a2fb9e599b74411fc6046d1ac5844f108cbb57a9ec929552",
-    "Setup/Console.ps1": "73f3b5a3f311b4a1f67aec55220faf30f9ec91328ed9a596786b5b7f6259c0a9",
-    "Setup/Reports.ps1": "dcd3a6b847e4d3d760c584b72f441143f2c35ee8cd15f889795ba28fe15ba720",
+    "Setup/Diagnostics.ps1": "c7c4565ed88ad572691fff305baaa9d941b5c69a2c4c05bd47501c8bebdf606a",
+    "Setup/Console.ps1": "3c797bf18e731975a99f1b04525879517c02850161ae1106152551899279f3cc",
+    "Setup/Reports.ps1": "286e9d1e2a9df9edfe86b777330e926a2bb2543199a8dda0ff149fe4d660c159",
     "Setup/Startup.ps1": "3bd773b1fa9c37e47106a685cc6e9766e9549332dfe28e7f299a4fa1e9f0a9d9",
     "Setup/Maintenance.ps1": "c1e801a6b9f7903617535c6531a598737480885083f50378688456c752fe58e1",
-    "Setup/Wizard.ps1": "007640f59c8db2217460307e4962bad15182f1039a674ff403aee78b58da7c49",
-    "Catalog/Applications.ps1": "765190fffc6f1e1549acfecf2081e9332946f6f0cb0985ccad2db5368198318c"
+    "Setup/Wizard.ps1": "f5d74f66c3b03dbad115935e3a1f25aa7037ed4d96b8cc1d57f69f2a57761fd9",
+    "Catalog/Applications.ps1": "631fe7b327d7c94d92a458193bfc75174caae0dd094c0f53c0da501dcd977224"
   }
 }

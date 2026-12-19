@@ -1,6 +1,7 @@
 // Offline unit tests. No real GitHub, Cloudflare, Windows or network.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import worker from "../Gateway/worker.js";
 const ref="a".repeat(40);
 const env={GITHUB_TOKEN:"fake",RELEASE_REF:ref,REPORT_LIMITER:{limit:async()=>({success:true})}};
@@ -268,4 +269,77 @@ test("GitHub 429 retries after the deadline, while an accepted issue is sent onc
   assert.equal(calls, 2);
   const delivered = await env.SETUP_DB.prepare("SELECT state, issue FROM setup_reports").first();
   assert.deepEqual({ ...delivered }, { state: "delivered", issue: 42 });
+});
+
+const alpha6Ref = "f".repeat(40);
+const alpha6 = { ...alpha5, RELEASE_REF: alpha6Ref, RELEASE_VERSION: "0.1.0-alpha.6", ALPHA5_RELEASE_REF: alpha5Ref };
+
+test("Alpha 6 manifest and previous bundles resolve only from their own commits", async (t) => {
+  const paths = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    paths.push(new URL(url));
+    return Response.json({ type: "file", encoding: "base64", size: 3, content: "YWJj" });
+  });
+  for (const [route, revision, count] of [
+    ["/bundle-alpha6", alpha6Ref, 15], ["/bundle-alpha5", alpha5Ref, 13],
+    ["/bundle-alpha4", alpha4Ref, 11], ["/bundle-alpha3", alpha3Ref, 10], ["/bundle", ref, 2],
+  ]) {
+    paths.length = 0;
+    const response = await worker.fetch(get(route), alpha6);
+    assert.equal(response.status, 200);
+    const bundle = await response.json();
+    assert.equal(bundle.revision, revision);
+    assert.equal(Object.keys(bundle.files).length, count);
+    assert.equal(Boolean(bundle.files["Setup/Wizard.ps1"]), count === 15);
+    assert.equal(Boolean(bundle.files["Catalog/Applications.ps1"]), count === 15);
+    if (count === 15) {
+      const manifest = JSON.parse(readFileSync(new URL("../Catalog/release-files.json", import.meta.url), "utf8"));
+      assert.equal(bundle.version, manifest.Version);
+      assert.deepEqual(Object.keys(bundle.files).sort(), Object.keys(manifest.Files).sort());
+    }
+    assert.ok(paths.every(path => path.searchParams.get("ref") === revision));
+  }
+  assert.equal((await worker.fetch(get("/bundle-alpha6"), alpha5)).status, 503);
+  assert.equal((await worker.fetch(get("/bundle-alpha5"), { ...alpha6, ALPHA5_RELEASE_REF: "" })).status, 503);
+});
+
+test("Alpha 6 setting reports include new IDs and keep wizard data local", async (t) => {
+  const settings = { ...await withDatabase(t), ...alpha6 };
+  const updated = {
+    ...setupReport, id: "92345678-1234-1234-1234-123456789abc", version: alpha6.RELEASE_VERSION, revision: alpha6Ref,
+    operations: [{ id: "power-balanced-ac", status: "applied", code: "verified", path: "private-path" }],
+    details: { apps: ["local-program"], memory: "private-metric" },
+  };
+  assert.equal((await worker.fetch(postSetup(updated), settings)).status, 202);
+  assert.equal((await worker.fetch(postSetup({ ...updated, version: alpha5.RELEASE_VERSION, revision: alpha5Ref }), settings)).status, 400);
+  const row = await settings.SETUP_DB.prepare("SELECT payload FROM setup_reports WHERE id = ?").bind(updated.id).first();
+  assert.deepEqual(JSON.parse(row.payload).operations, [{ id: "power-balanced-ac", status: "applied", code: "verified" }]);
+  assert.doesNotMatch(row.payload, /private-path|local-program|private-metric/);
+});
+
+test("Alpha 6 catalog requires consent and a pinned revision and queues one redacted issue", async (t) => {
+  const settings = { ...await withDatabase(t), ...alpha6, SETUP_EXPORT_ENABLED: "1" };
+  const catalog = {
+    ...report, kind: "catalog", id: "a2345678-1234-1234-1234-123456789abc", version: alpha6.RELEASE_VERSION, revision: alpha6Ref,
+    consent: true, root: "private-library", operations: [{ app: "firefox-esr", action: "install", status: "ok", code: "restart-required", filename: "private-file" }],
+  };
+  assert.equal((await worker.fetch(postSetup({ ...catalog, consent: false }), settings)).status, 400);
+  assert.equal((await worker.fetch(postSetup({ ...catalog, revision: alpha5Ref }), settings)).status, 400);
+  assert.equal((await worker.fetch(postSetup(catalog), { ...settings, REPORT_LIMITER: { limit: async () => ({ success: false }) } })).status, 429);
+  assert.equal((await worker.fetch(post(catalog), settings)).status, 400);
+  const deliveries = await Promise.all([worker.fetch(postSetup(catalog), settings), worker.fetch(postSetup(catalog), settings)]);
+  assert.deepEqual(deliveries.map(value => value.status).sort(), [200,202]);
+  assert.equal((await worker.fetch(postSetup({ ...catalog, arch: "x86" }), settings)).status, 409);
+  let attempts = 0;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    attempts++;
+    assert.equal(init.method, "POST");
+    const issue = JSON.parse(init.body);
+    assert.match(issue.title, /^YTF Catalog report /);
+    assert.doesNotMatch(issue.body, /private-library|private-file/);
+    return Response.json({ number: 42 }, { status: 201 });
+  });
+  await worker.scheduled({}, settings);
+  await worker.scheduled({}, settings);
+  assert.equal(attempts, 1);
 });

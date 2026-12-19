@@ -2,9 +2,9 @@
 
 Дата: 2026-12-17. Нижняя часть документа хранит исследование и проект правил от этой даты. Реализованные правила перечислены в разделе Alpha 4. Цель — Windows 10 x86/x64, без ИИ и новых фоновых служб. Это спецификация для реализации, не готовая инструкция ручного редактирования реестра.
 
-## Реализация Alpha 5
+## Реализация Alpha 6
 
-33 действия в Setup/Catalog.ps1. Диагностика, рекомендации, штатная страница Game Mode и обслуживание томов учитываются отдельно.
+40 обратимых действий в Setup/Catalog.ps1. Диагностика, рекомендации, штатная страница Game Mode и обслуживание томов учитываются отдельно.
 
 | Направление | Реализовано |
 |---|---|
@@ -14,10 +14,12 @@
 | Автозагрузка Run | Steam, Spotify, прямая запись Discord и Teams Classic, OneDrive, Epic, GOG. Требуются ожидаемая команда и Authenticode-подпись |
 | Ярлыки и задачи | Steam и Spotify в папке Startup. Задания входа Steam, Spotify и Epic только при точном совпадении интерактивного пользователя, подписи и разрешённого определения |
 | Обновления и Defender | Delivery Optimization без пиров и отдельный лимит фоновой загрузки. Низкий приоритет плановых проверок Defender без изменения расписания |
-| Питание и игры | Balanced вместо High Performance, Power Saver на батарее, отключение активной фоновой записи по согласию. Game Mode открывается в «Параметрах» |
+| Питание и игры | Balanced вместо High Performance или после подключения питания, Power Saver на батарее, отключение активной фоновой записи по согласию. Game Mode открывается в «Параметрах» |
 | Службы | Эксперименты Windows Search и SysMain: запуск по требованию при подтвердившихся условиях на исправном HDD. Текущий процесс не останавливается |
 
 Standard предлагает проверенные признаки лишнего фона, без автоматического согласия. Lightweight добавляет два визуальных пункта и рекомендации браузера/автозагрузки при нагрузке. Legacy добавляет пять визуальных пунктов, оценивает дефицит памяти и HDD и показывает подходящие эксперименты. Custom сохраняет ручной выбор и ограничения безопасности. Office бережёт поиск, синхронизацию и рабочие уведомления, Media — воспроизведение и нужные программы, Gaming — выбранные игровые клиенты, General опирается на обнаруженные процессы и замеры.
+
+Новые действия Alpha 6: визуальные переходы меню и списков Win32, проверяемый ярлык Epic Games Launcher, потребительские предложения Windows, экономия ресурсов Edge при низком заряде и возвращение к Balanced при питании ноутбука от сети. [Win32](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow) · [CloudContent](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-experience) · [Edge](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-browser-policies/batterysavermodeavailability)
 
 Источники для контрактов: [Edge SleepingTabs](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-browser-policies/sleepingtabsenabled), [Chrome High Efficiency Mode](https://chromium.googlesource.com/chromium/src/+/main/components/policy/resources/templates/policy_definitions/Miscellaneous/HighEfficiencyModeEnabled.yaml), [App Privacy](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-Privacy), [Delivery Optimization](https://learn.microsoft.com/en-us/windows/deployment/do/waas-delivery-optimization-reference), [SystemParametersInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow), [SCM](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sc-config), [плановые проверки Defender](https://learn.microsoft.com/en-us/defender-endpoint/schedule-antivirus-scans-powershell), [Optimize-Volume](https://learn.microsoft.com/en-us/powershell/module/storage/optimize-volume).
 
@@ -88,7 +90,7 @@ General сохраняет универсальность. Сначала пла
 
 - Standard: сохранить штатную защиту и обновления.
 - Lightweight: оптимизировать нагрузку без отключения защиты: штатные параметры планового сканирования (предварительный ориентир средней нагрузки CPU 30%, не жёсткий предел), время обслуживания/перезапуска, ограничение ненужного обмена обновлениями с другими ПК. Не запускать отдельный тяжёлый аудит ради этих правил; достаточно проверить применимость и текущие значения.
-- Legacy: по запросу владельца добавить в план два отдельных необязательных действия — отключение Defender и отключение автоматических обновлений Windows. Это рискованные настройки, не безусловная часть применения пресета: каждое требует отдельного информированного подтверждения фактического владельца/пользователя ПК, по умолчанию защита и обновления сохраняются. Предупреждение простыми словами: без защиты опасные файлы и программы могут остаться незамеченными, без обновлений уязвимости остаются неисправленными. Для ПК с интернетом рекомендовать оптимизацию как в Lightweight, а не отключение; для полностью автономного ПК или при наличии альтернативной защиты оценивать отдельно. Не отключать защиту до загрузки и установки программ. Не обходить Tamper Protection, групповые политики, ограничения ОС, сторонние средства защиты; если штатный поддерживаемый способ недоступен, пропустить. Сохранить исходное состояние, предусмотреть понятное восстановление и показать состояние защиты/обновлений в отчёте. Не обещать, что отключение ускорит ПК. Реализация и точный механизм не утверждены и не проверены.
+- Legacy сохраняет Defender, Windows Update и остальные средства защиты. При наличии условий предлагает отдельно подтвердить низкий приоритет плановой проверки Defender, ограничение фоновой полосы и режим Delivery Optimization без передачи другим компьютерам.
 - Файл подкачки, брандмауэр, UAC, SmartScreen и остальные критические компоненты остаются защищёнными от изменений. 
 
 ## 3. Профили назначения — надстройки над Lightweight/Legacy

@@ -14,6 +14,13 @@ const alpha6Operations = new Set([
   ...alpha5Operations, "edge-energy-saver", "ui-menu-animation", "ui-combo-animation", "ui-list-smooth-scroll",
   "windows-consumer-experiences", "folder-startup-epic", "power-balanced-ac",
 ]);
+const appIds = new Set(["7zip", "sumatra", "notepadpp", "core", "firefox-esr", "libreoffice", "vlc", "windirstat", "coreinfo"]);
+const appActions = new Set(["install", "launch", "session"]);
+const appStatuses = new Set(["ok", "skipped", "error"]);
+const appCodes = new Set([
+  "already-present", "folder-exists", "verified-path", "download-failed", "hash-failed", "install-failed", "verify-failed",
+  "process-started", "launch-failed", "not-found", "unexpected", "unsupported", "requires-admin", "prepare-failed", "restart-required",
+]);
 const releases = new Map([
   ["0.1.0-alpha.3", alpha3Operations], ["0.1.0-alpha.4", alpha4Operations], ["0.1.0-alpha.5", alpha5Operations], ["0.1.0-alpha.6", alpha6Operations],
 ]);
@@ -23,6 +30,28 @@ const statuses = {
   interrupted: new Set(["recover-before-retry"]),
 };
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+
+function sanitizeCatalogReport(report, revision) {
+  if (!report || report.kind !== "catalog" || report.consent !== true || report.version !== "0.1.0-alpha.6" ||
+      typeof report.id !== "string" || !uuid.test(report.id) || typeof revision !== "string" ||
+      !/^[a-f0-9]{40}$/.test(revision) || report.revision !== revision || !["x64", "x86"].includes(report.arch) ||
+      !Number.isInteger(report.build) || report.build < 10240 || report.build >= 22000 ||
+      !Array.isArray(report.operations) || report.operations.length < 1 || report.operations.length > 40) {
+    throw new Error("invalid-catalog-report");
+  }
+  const entries = report.operations.map(operation => {
+    if (!operation || !appIds.has(operation.app) || !appActions.has(operation.action) || !appStatuses.has(operation.status) ||
+        !(appCodes.has(operation.code) || (typeof operation.code === "string" && /^msi--?\d{1,10}$/.test(operation.code)))) {
+      throw new Error("invalid-catalog-operation");
+    }
+    return { app: operation.app, action: operation.action, status: operation.status, code: operation.code };
+  });
+  return { kind: "catalog", id: report.id, version: report.version, revision, arch: report.arch, build: report.build, operations: entries };
+}
+
+function sanitizeReport(report, revision) {
+  return report?.kind === "catalog" ? sanitizeCatalogReport(report, revision) : sanitizeSetupReport(report, revision);
+}
 
 export function sanitizeSetupReport(report, revision) {
   const operations = releases.get(report?.version);
@@ -60,7 +89,7 @@ export async function receiveSetupReport(request, env, { limited, readSmall, jso
   try {
     const input = await readSmall(request);
     const revision = Object.hasOwn(revisions, input?.version) ? revisions[input.version] : null;
-    report = sanitizeSetupReport(input, revision);
+    report = sanitizeReport(input, revision);
   } catch {
     return json({ error: "invalid-setup-report" }, 400);
   }
@@ -90,12 +119,12 @@ export async function exportSetupReport(db, github) {
   try {
     // Claim before sending. A timeout can mean GitHub already saved the issue.
     const payload = JSON.parse(row.payload);
-    const sanitized = sanitizeSetupReport({ ...payload, consent: true }, payload.revision);
+    const sanitized = sanitizeReport({ ...payload, consent: true }, payload.revision);
     const response = await github("/issues", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        title: "YTF Setup report " + row.id,
+        title: (sanitized.kind === "catalog" ? "YTF Catalog report " : "YTF Setup report ") + row.id,
         body: "Автоматический обезличенный отчёт.\n\n" + JSON.stringify(sanitized, null, 2),
       }),
     });

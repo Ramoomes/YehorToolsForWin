@@ -15,11 +15,23 @@
     if ($Data.Metrics.CommitLimitMiB -gt 0) {
         Write-Host "Выделенная память: $($Data.Metrics.CommittedMiB) / $($Data.Metrics.CommitLimitMiB) МиБ"
     }
-    if ($Data.Metrics.PageFileUsedMiB -ge 0 -and $null -ne $Data.Metrics.PageFileUsedMiB) {
+    if ($null -ne $Data.Metrics.AvailableRamMiB) { Write-Host "Доступно ОЗУ: $($Data.Metrics.AvailableRamMiB) МиБ" }
+    if ($null -ne $Data.Metrics.DiskBytesPerSecond) {
+        Write-Host "Суммарная активность дисков: $([Math]::Round($Data.Metrics.DiskBytesPerSecond / 1MB, 2)) МиБ/с"
+    }
+    if ($null -ne $Data.Metrics.PageFileUsedMiB) {
         Write-Host "Использовано файла подкачки: $($Data.Metrics.PageFileUsedMiB) МиБ"
     }
     Write-Host "Рекомендованный пресет: $($Data.Recommendation.Preset)"
-    foreach ($message in @($Data.Recommendation.Reasons) + @($Data.Advice)) { Write-Host "  $message" }
+    foreach ($message in $Data.Recommendation.Reasons) { Write-Host "  $message" }
+    foreach ($item in $Data.Findings) {
+        $label = switch ($item.Evidence) {
+            confirmed { 'Подтверждено' }
+            review { 'Требует проверки' }
+            default { 'Наблюдение' }
+        }
+        Write-Host "  [$label] $($item.Message)"
+    }
     if ($Data.ProbeErrors.Count) { Write-Host "Часть данных недоступна. Недоступных замеров: $($Data.ProbeErrors.Count)." }
 }
 
@@ -160,10 +172,15 @@ function Show-YtfRun($Report) {
     }
     if ($Report.Metrics) {
         Write-Host 'Изменения показателей за время сеанса зависят от текущей нагрузки.'
-        foreach ($entry in $Report.Metrics.PSObject.Properties) {
+        $metrics = if ($Report.Metrics -is [Collections.IDictionary]) { [pscustomobject]$Report.Metrics } else { $Report.Metrics }
+        foreach ($entry in $metrics.PSObject.Properties) {
             $value = $entry.Value
             if ($null -ne $value.Delta) { Write-Host "  $($entry.Name): $($value.Before) → $($value.After) (Δ $($value.Delta))" }
         }
+    }
+    if ($Report.ExpectedEffects.Count) {
+        Write-Host 'Ожидаемые эффекты выбранных настроек'
+        foreach ($effect in $Report.ExpectedEffects) { Write-Host "  $effect" }
     }
     Write-Host 'Для проверки визуальных изменений выйдите из учётной записи и войдите снова.'
 }

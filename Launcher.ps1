@@ -21,6 +21,7 @@ if ($SelfTest) {
 }
 . (Join-Path $PSScriptRoot 'Setup/Platform.ps1')
 . (Join-Path $PSScriptRoot 'Setup/Adapters.ps1')
+. (Join-Path $PSScriptRoot 'Setup/Startup.ps1')
 $platform = Get-YtfPlatform
 $build = $platform.Build
 $arch = $platform.Architecture
@@ -37,7 +38,7 @@ $results = New-Object 'System.Collections.Generic.List[object]'
 $reportEnabled = $false
 Write-Host "YehorToolsForWin $version | Windows 10 $arch (build $build)"
 if ($Revision -ne ('0' * 40)) {
-    Write-Host 'При согласии в закрытый GitHub отправятся новые и ожидающие отчёты каталога.'
+    Write-Host 'При согласии новые и ожидающие отчёты каталога попадут в очередь для закрытого GitHub.'
     Write-Host 'В отчёте версия, сборка, разрядность, операции и коды ошибок.'
     $reportEnabled = (Read-Host 'Введите 1 для согласия. Enter — только локальные отчёты') -eq '1'
 }
@@ -94,12 +95,18 @@ function Send-Pending {
         try {
             if ($file.Length -gt 16384) { continue }
             $body = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
-            $answer = Invoke-RestMethod -Uri "$gateway/report" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 15
-            if ($answer.accepted -eq $true -and [int]$answer.issue -gt 0) { Remove-Item -LiteralPath $file.FullName -Force; Write-Host "Отчёт отправлен: #$($answer.issue)" } else { throw 'Missing delivery receipt' }
+            $queued = $body | ConvertFrom-Json
+            $isCatalog = $queued.kind -eq 'catalog'
+            $route = if ($isCatalog) { 'setup-report' } else { 'report' }
+            $answer = Invoke-RestMethod -Uri "$gateway/$route" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 15 -MaximumRedirection 0
+            if ($answer.accepted -ne $true -or ($isCatalog -and $answer.id -cne $queued.id) -or
+                (-not $isCatalog -and [int]$answer.issue -lt 1)) { throw 'Missing delivery receipt' }
+            Remove-Item -LiteralPath $file.FullName -Force
+            Write-Host 'Шлюз подтвердил приём отчёта.'
         } catch {
             $httpCode = 0
             if ($_.Exception.Response -and $_.Exception.Response.StatusCode) { $httpCode = [int]$_.Exception.Response.StatusCode }
-            if ($httpCode -in 400,413,415) {
+            if ($httpCode -in 400,409,413,415) {
                 $rejected = Join-Path $state 'Rejected'
                 New-Item -ItemType Directory -Path $rejected -Force | Out-Null
                 Move-Item -LiteralPath $file.FullName -Destination (Join-Path $rejected $file.Name) -ErrorAction Stop
@@ -115,7 +122,7 @@ function Save-Report {
     if ($results.Count -eq 0) { return }
     $id = [guid]::NewGuid().ToString()
     $report = [ordered]@{ id=$id; version=$version; revision=$Revision; build=$build; arch=$arch; operations=@($results.ToArray() | Select-Object -Last 40) }
-    if ($reportEnabled) { $report.consent = $true }
+    if ($reportEnabled) { $report.kind = 'catalog'; $report.consent = $true }
     $json = $report | ConvertTo-Json -Depth 5
     Set-Content -LiteralPath (Join-Path $state 'LastReport.json') -Value $json -Encoding UTF8
     if ($reportEnabled -and $Revision -ne ('0' * 40)) {
@@ -161,14 +168,17 @@ try {
                     try { $root = [IO.Path]::GetFullPath($new) } catch { Write-Host 'Некорректный путь.' }
                 }
             }
-            '4' { $last = Join-Path $state 'LastReport.json'; if (Test-Path -LiteralPath $last) { Get-Content -LiteralPath $last -Encoding UTF8 } else { Write-Host 'Отчёта пока нет.' } }
+            '4' {
+                try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -Mode Reports -StateRoot (Join-Path $state 'Setup') -ReportPath (Join-Path $state 'LastReport.json') }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
             '5' {
                 try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -StateRoot (Join-Path $state 'Setup') -Revision $Revision -GatewayUri $GatewayUri }
                 catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
             }
             '6' {
                 try {
-                    foreach ($module in @('Startup','Engine','Catalog','Diagnostics','Console','Reports','Wizard')) {
+                    foreach ($module in @('Engine','Catalog','Diagnostics','Console','Reports','Wizard')) {
                         . (Join-Path $PSScriptRoot "Setup/$module.ps1")
                     }
                     Start-YtfWizard $state $root $platform $Revision $catalog {

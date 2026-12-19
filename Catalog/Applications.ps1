@@ -91,6 +91,7 @@ function Get-YtfPackage([uri]$Uri, [string]$Path, [long]$Bytes) {
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $client = [Net.Http.HttpClient]::new($handler)
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('YehorToolsForWin/0.1.0-alpha.6')
     $timer = [Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes(8))
     try {
         for ($redirect = 0; $redirect -le 5; $redirect++) {
@@ -156,9 +157,13 @@ function Install-YtfApplication($App, [string]$LibraryRoot, $Platform) {
     $folder = Join-Path $LibraryRoot $App.id
     $lock = $null
     $work = $null
+    $verified = $null
     $stage = 'prepare'
     try {
         [void][IO.Directory]::CreateDirectory($LibraryRoot)
+        if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and -not (Test-YtfDirectoryChain $LibraryRoot)) {
+            throw 'unsafe-library-location'
+        }
         $lock = [IO.File]::Open((Join-Path $LibraryRoot ('.' + $App.id + '.lock')), 'OpenOrCreate', 'ReadWrite', 'None')
         if (Find-YtfApplication $App $LibraryRoot $Platform.Architecture) { return (New-YtfAppResult $App 'skipped' 'already-present') }
         if (Test-Path -LiteralPath $folder) { return (New-YtfAppResult $App 'skipped' 'folder-exists') }
@@ -169,7 +174,8 @@ function Install-YtfApplication($App, [string]$LibraryRoot, $Platform) {
         Write-Host "Загрузка $($App.name), $([Math]::Round($asset.bytes / 1MB, 1)) МиБ..."
         Get-YtfPackage $asset.url $package $asset.bytes
         $stage = 'hash'
-        if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'package-hash-mismatch' }
+        $verified = [IO.File]::Open($package, 'Open', 'Read', 'Read')
+        if ((Get-FileHash -InputStream $verified -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'package-hash-mismatch' }
         $stage = 'install'
         $code = 'verified-path'
         if ($App.kind -eq 'zip') {
@@ -192,6 +198,7 @@ function Install-YtfApplication($App, [string]$LibraryRoot, $Platform) {
         Write-Verbose $_.Exception.Message
         return (New-YtfAppResult $App 'error' ($stage + '-failed'))
     } finally {
+        if ($verified) { $verified.Dispose() }
         if ($work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
         if ($lock) { $lock.Dispose() }
     }

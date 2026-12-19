@@ -1,6 +1,6 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([switch]$Extended)
+param([switch]$Extended, [switch]$ComponentHealth, [switch]$UpdateHealth)
 $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'This smoke test requires native Windows.' }
 $root = Split-Path -Parent $PSScriptRoot
@@ -16,8 +16,10 @@ if ($plan.Count -ne 40) { throw 'Unexpected Alpha 6 plan size.' }
 if (@($plan | Where-Object Suggested).Count) { throw 'Standard should preserve system settings by default.' }
 $plan | ForEach-Object { "$($_.Rule.Id): $($_.Status)" }
 if ($Extended) {
-    & $setup -Mode DeepDiagnose |
+    & $setup -Mode DeepDiagnose -ComponentHealth:$ComponentHealth -UpdateHealth:$UpdateHealth |
         Select-Object @{ Name = 'TasksRead'; Expression = { $_.ScheduledTasks.Count } },
             @{ Name = 'DisksRead'; Expression = { $_.Storage.Count } },
+            @{ Name = 'ComponentStore'; Expression = { $_.ComponentHealth.State } },
+            @{ Name = 'WindowsUpdateBusy'; Expression = { $_.UpdateHealth.InstallerBusy } },
             @{ Name = 'Errors'; Expression = { $_.ProbeErrors.Count } } | Format-List | Out-Host
 }

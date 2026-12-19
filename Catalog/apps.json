@@ -25,8 +25,8 @@
     },
     "category": "Архивы",
     "family": "Архивы",
-    "requirements": "Windows 10 22H2. Достаточно места для распаковки или установки.",
-    "minBuild": 19045,
+    "requirements": "Windows 10. Достаточно места для распаковки или установки.",
+    "minBuild": 10240,
     "detect": [
       "7-Zip/7zFM.exe",
       "Programs/7-Zip/7zFM.exe"
@@ -63,8 +63,8 @@
     },
     "category": "PDF",
     "family": "PDF",
-    "requirements": "Windows 10 22H2. Достаточно места для распаковки или установки.",
-    "minBuild": 19045,
+    "requirements": "Windows 10. Достаточно места для распаковки или установки.",
+    "minBuild": 10240,
     "detect": [
       "SumatraPDF/SumatraPDF.exe",
       "Programs/SumatraPDF/SumatraPDF.exe"
@@ -101,8 +101,8 @@
     },
     "category": "Текст",
     "family": "Текст",
-    "requirements": "Windows 10 22H2. Достаточно места для распаковки или установки.",
-    "minBuild": 19045,
+    "requirements": "Windows 10. Достаточно места для распаковки или установки.",
+    "minBuild": 10240,
     "detect": [
       "Notepad++/notepad++.exe",
       "Programs/Notepad++/notepad++.exe"

@@ -27,17 +27,32 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
     $os = if ($Inventory -and $Inventory.OperatingSystem) { $Inventory.OperatingSystem } else {
         Get-YtfDiagnosticProbe 'memory-load' { Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop } $Problems
     }
-    $processes = Get-YtfDiagnosticProbe 'process-count' { @(Get-Process -ErrorAction Stop).Count } $Problems
     if ($null -eq $Inventory) {
+        $snapshot = @(Get-YtfDiagnosticProbe 'process-count' { Get-Process -ErrorAction Stop } $Problems)
+        $processes = if ($snapshot.Count) { $snapshot.Count }
+        $knownBackground = if ($snapshot.Count) { [int]((Get-YtfBackgroundApps $snapshot | Where-Object BackgroundOnly | Measure-Object Processes -Sum).Sum) }
         $running = Get-YtfDiagnosticProbe 'service-count' {
             @(Get-CimInstance Win32_Service -Filter "State='Running'" -OperationTimeoutSec 5 -ErrorAction Stop).Count
         } $Problems
         $startupEntries = Get-YtfDiagnosticProbe 'startup-count' {
             @(Get-CimInstance Win32_StartupCommand -OperationTimeoutSec 5 -ErrorAction Stop).Count
         } $Problems
+        $pageUsed = Get-YtfDiagnosticProbe 'pagefile-load' {
+            $pages = @(Get-CimInstance Win32_PageFileUsage -Property CurrentUsage -OperationTimeoutSec 5 -ErrorAction Stop)
+            [int](($pages | Measure-Object CurrentUsage -Sum).Sum)
+        } $Problems
+        $freeBytes = if ($os.SystemDrive -match '^[A-Za-z]:$') {
+            Get-YtfDiagnosticProbe 'free-space' {
+                (Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($os.SystemDrive)'" -Property FreeSpace -OperationTimeoutSec 5 -ErrorAction Stop).FreeSpace
+            } $Problems
+        }
     } else {
+        $processes = $Inventory.ProcessCount
+        $knownBackground = $Inventory.KnownBackgroundProcesses
         $running = $Inventory.RunningServices
         $startupEntries = $Inventory.StartupEntries
+        $pageUsed = $Inventory.PageFileUsedMiB
+        $freeBytes = $Inventory.SystemFreeBytes
     }
     [pscustomobject]@{
         CpuPercent = if ($cpu.Count -eq $Samples) { [Math]::Round(($cpu | Measure-Object -Average).Average, 1) }
@@ -52,9 +67,9 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
         Processes = $processes
         RunningServices = $running
         StartupEntries = $startupEntries
-        KnownBackgroundProcesses = $Inventory.KnownBackgroundProcesses
-        PageFileUsedMiB = $Inventory.PageFileUsedMiB
-        SystemFreeBytes = $Inventory.SystemFreeBytes
+        KnownBackgroundProcesses = $knownBackground
+        PageFileUsedMiB = $pageUsed
+        SystemFreeBytes = $freeBytes
         Samples = $Samples
         SampleIntervalMs = 1000
         ProbeDurationMs = $timer.ElapsedMilliseconds
@@ -176,12 +191,13 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
             if ($LASTEXITCODE -ne 0) { throw 'powercfg-failed' }
             $result -join ' '
         } $problems
+        $processSnapshot = @(Get-YtfDiagnosticProbe 'process-list' { Get-Process -ErrorAction Stop } $problems)
         $topProcesses = @(Get-YtfDiagnosticProbe 'top-processes' {
-            Get-Process -ErrorAction Stop | Sort-Object WorkingSet64 -Descending | Select-Object -First 10 ProcessName,
+            $processSnapshot | Sort-Object WorkingSet64 -Descending | Select-Object -First 10 ProcessName,
                 @{ Name = 'WorkingSetMiB'; Expression = { [Math]::Round($_.WorkingSet64 / 1MB) } }
         } $problems)
         $browserBackground = @(Get-YtfDiagnosticProbe 'known-background-apps' {
-            Get-YtfBackgroundApps
+            Get-YtfBackgroundApps $processSnapshot
         } $problems)
         $defender = Get-YtfDiagnosticProbe 'defender' {
             Get-MpComputerStatus -ErrorAction Stop | Select-Object AntivirusEnabled, RealTimeProtectionEnabled
@@ -191,7 +207,8 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
         $restart = Get-YtfDiagnosticProbe 'restart' { Get-YtfRestartEvidence } $problems
         $inventory = @{
             OperatingSystem = $os
-            KnownBackgroundProcesses = if ($problems.ToArray().Module -notcontains 'known-background-apps') {
+            ProcessCount = if ($processSnapshot.Count) { $processSnapshot.Count }
+            KnownBackgroundProcesses = if ($processSnapshot.Count -and $problems.ToArray().Module -notcontains 'known-background-apps') {
                 [int](($browserBackground | Where-Object BackgroundOnly | Measure-Object Processes -Sum).Sum)
             }
             PageFileUsedMiB = if ($problems.ToArray().Module -notcontains 'pagefile') { [int](($page | Measure-Object CurrentUsage -Sum).Sum) }
@@ -272,7 +289,7 @@ function Compare-YtfMetrics($Before, $After) {
     return [pscustomobject]$result
 }
 
-function Get-YtfExtendedDiagnostics($Platform, [switch]$ComponentHealth) {
+function Get-YtfExtendedDiagnostics($Platform, [switch]$ComponentHealth, [switch]$UpdateHealth) {
     $problems = New-Object 'System.Collections.Generic.List[object]'
     Write-Progress -Activity 'Расширенная диагностика' -Status 'Планировщик заданий' -PercentComplete 15
     try {
@@ -324,7 +341,8 @@ function Get-YtfExtendedDiagnostics($Platform, [switch]$ComponentHealth) {
         } $problems)
         $events = @(Get-YtfDiagnosticProbe 'storage-events' { Get-YtfStorageEvents } $problems)
         $component = if ($ComponentHealth) { Get-YtfDiagnosticProbe 'component-health' { Get-YtfComponentHealth } $problems }
-        $findings = @(Get-YtfExtendedHealthFindings $devices $events $component)
+        $update = if ($UpdateHealth) { Get-YtfDiagnosticProbe 'update-health' { Get-YtfUpdateHealth } $problems }
+        $findings = @(Get-YtfExtendedHealthFindings $devices $events $component $update)
         if (@($storage | Where-Object { $_.ReadErrorsUncorrected -gt 0 -or $_.WriteErrorsUncorrected -gt 0 }).Count) {
             $findings += New-YtfFinding 'disk-error-counter' 'Диск сообщил о неисправленных ошибках. Сохраните данные до нагрузки на накопитель.'
         }
@@ -346,6 +364,7 @@ function Get-YtfExtendedDiagnostics($Platform, [switch]$ComponentHealth) {
             DeviceProblems = $devices
             RecentStorageEvents = $events
             ComponentHealth = $component
+            UpdateHealth = $update
             StartupSources = $startup
             ProcessIo = $io
             Storage = $storage
@@ -375,10 +394,10 @@ function Get-YtfPressureFindings($Metrics) {
     }
 }
 
-function Get-YtfBackgroundApps {
+function Get-YtfBackgroundApps([object[]]$Snapshot) {
     $overlays = @('GameBar','GameBarFTServer','NVIDIA Share','NVIDIA Overlay','RTSS')
     foreach ($name in @('msedge','chrome','steam','Spotify','Discord','Teams','ms-teams','OneDrive','EpicGamesLauncher','GalaxyClient') + $overlays) {
-        $processes = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
+        $processes = @($Snapshot | Where-Object ProcessName -eq $name)
         if (-not $processes.Count) { continue }
         $withWindow = @($processes | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }).Count
         [pscustomobject]@{
@@ -546,9 +565,7 @@ function Get-YtfStorageEvents {
 
 function ConvertFrom-YtfDismHealth([string]$Text, [int]$ExitCode) {
     if ($ExitCode -ne 0) { return 'unknown' }
-    if ($Text -match 'component store corruption detected') {
-        if ($Text -match 'No component store corruption detected') { return 'no-corruption-flag' }
-    }
+    if ($Text -match 'No component store corruption detected') { return 'no-corruption-flag' }
     if ($Text -match 'component store is repairable') { return 'repairable' }
     if ($Text -match 'component store cannot be repaired|component store corruption cannot be repaired') { return 'not-repairable' }
     return 'unknown'
@@ -564,7 +581,20 @@ function Get-YtfComponentHealth {
     [pscustomobject]@{ State = ConvertFrom-YtfDismHealth ($result -join ' ') $code; ExitCode = $code }
 }
 
-function Get-YtfExtendedHealthFindings([object[]]$Devices, [object[]]$Events, $Component) {
+function Get-YtfUpdateHealth {
+    if (-not (Test-YtfAdmin)) { return [pscustomobject]@{ State = 'requires-admin'; InstallerBusy = $null } }
+    $session = New-Object -ComObject Microsoft.Update.Session -ErrorAction Stop
+    try {
+        $installer = $session.CreateUpdateInstaller()
+        try { [pscustomobject]@{ State = 'observed'; InstallerBusy = [bool]$installer.IsBusy } }
+        finally { $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($installer) }
+    } finally { $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($session) }
+}
+
+function Get-YtfExtendedHealthFindings([object[]]$Devices, [object[]]$Events, $Component, $Update) {
+    if ($Update.InstallerBusy) {
+        New-YtfFinding 'update-installing' 'Windows Update сообщает, что установка или удаление обновления уже идёт.' 'confirmed'
+    }
     if (@($Devices | Where-Object ConfigManagerErrorCode -in @(10,28,31,39,43)).Count) {
         New-YtfFinding 'device-driver-problem' 'Windows сообщает об ошибках устройств. Сверьте коды в диспетчере устройств перед подбором драйвера.' 'confirmed'
     }

@@ -10,7 +10,7 @@ function New-YtfWizardSession($Platform, [string]$Owner, [string]$Revision, [str
         $families[$app.family] = $true
     }
     [pscustomobject]@{
-        Schema = 1; Id = [guid]::NewGuid().ToString('N'); Owner = $Owner; Revision = $Revision
+        Schema = 1; Version = '0.1.0-alpha.6'; Id = [guid]::NewGuid().ToString('N'); Owner = $Owner; Revision = $Revision
         StartedUtc = [DateTime]::UtcNow.ToString('o'); Arch = $Platform.Architecture; Build = $Platform.Build
         Preset = $Preset; Purpose = $Purpose; Library = [IO.Path]::GetFullPath($Library)
         Phase = 'Prepared'; Before = $Before; Operations = @(); ReportId = [guid]::NewGuid().ToString()
@@ -27,7 +27,7 @@ function Read-YtfWizard([string]$Path, $Platform, [string]$Owner, [string]$Revis
     if (-not [IO.File]::Exists($Path)) { return }
     if ((Get-Item -LiteralPath $Path).Length -gt 256KB) { throw 'Журнал мастера превышает предел.' }
     $session = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($session.Schema -ne 1 -or $session.Owner -cne $Owner -or $session.Revision -cne $Revision -or
+    if ($session.Schema -ne 1 -or $session.Version -ne '0.1.0-alpha.6' -or $session.Owner -cne $Owner -or $session.Revision -cne $Revision -or
         $session.Arch -cne $Platform.Architecture -or $session.Build -ne $Platform.Build -or
         $session.Id -notmatch '^[0-9a-f]{32}$' -or $session.ReportId -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
         $session.Phase -notin 'Prepared','Optimizing','Installing','Measuring','Complete','Cancelled' -or
@@ -60,7 +60,7 @@ function Resume-YtfWizard($Session, [string]$Path, [string]$SetupState, $Platfor
                     if ($entry.Count -eq 1 -and $entry[0].Status -eq 'applied') {
                         [pscustomobject]@{ Id = $saved.Id; Status = 'applied'; Code = 'verified' }
                     } else {
-                        [pscustomobject]@{ Id = $saved.Id; Status = 'skipped'; Code = 'changed-since-preview' }
+                        [pscustomobject]@{ Id = $saved.Id; Status = 'skipped'; Code = 'ineligible' }
                     }
                 }
             )
@@ -125,13 +125,23 @@ function Resume-YtfWizard($Session, [string]$Path, [string]$SetupState, $Platfor
         $Session.Phase = 'Measuring'
         Save-YtfWizard $Path $Session
     }
-    $after = & $Services.Measure $Session
-    $extra = [ordered]@{
-        SessionId = $Session.Id; Preset = $Session.Preset; Purpose = $Session.Purpose
-        Applications = @($Session.Apps | Select-Object Id,Status,Code)
-        StartedUtc = $Session.StartedUtc
+    $report = $null
+    $reportPath = Join-Path $SetupState "result-$($Session.ReportId).json"
+    if ([IO.File]::Exists($reportPath)) {
+        if ((Get-Item -LiteralPath $reportPath).Length -gt 64KB) { throw 'Неверный размер отчёта мастера.' }
+        $report = Get-Content -LiteralPath $reportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($report.Id -cne $Session.ReportId -or $report.Details.SessionId -cne $Session.Id -or $report.Revision -cne $Session.Revision) {
+            throw 'Отчёт не соответствует журналу мастера.'
+        }
+    } else {
+        $after = & $Services.Measure $Session
+        $extra = [ordered]@{
+            SessionId = $Session.Id; Preset = $Session.Preset; Purpose = $Session.Purpose
+            Applications = @($Session.Apps | Select-Object Id,Status,Code)
+            StartedUtc = $Session.StartedUtc
+        }
+        $report = Save-YtfRun $SetupState $Platform $Session.Before $after $Session.Operations $Session.Revision -Details $extra -ReportId $Session.ReportId
     }
-    $report = Save-YtfRun $SetupState $Platform $Session.Before $after $Session.Operations $Session.Revision -Details $extra -ReportId $Session.ReportId
     $Session.Phase = 'Complete'
     Save-YtfWizard $Path $Session
     return $report
@@ -152,6 +162,8 @@ function Start-YtfWizard([string]$State, [string]$Library, $Platform, [string]$R
         $diagnostics = $null
         if ($session -and $session.Phase -notin 'Complete','Cancelled') {
             Write-Host "Незавершённая настройка | $($session.Phase) | $($session.Purpose)"
+            Write-Host ("Настройки: " + ($session.Rules.Id -join ', '))
+            Write-Host ("Программы: " + ($session.Apps.Id -join ', '))
             $choice = Read-Host 'Введите 1 для продолжения, 2 для отмены оставшихся операций или Enter для выхода'
             if ($choice -eq '2') {
                 $session.Phase = 'Cancelled'

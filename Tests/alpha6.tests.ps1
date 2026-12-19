@@ -32,6 +32,10 @@ Assert-A6 ((Get-YtfGraphicsEvidence @([pscustomobject]@{ Name = 'Microsoft Basic
 $findings = @(Get-YtfHealthFindings ([pscustomobject]@{ WindowsUpdate = $true }) @() '' 'General' $null)
 $weak = @(Get-YtfHealthFindings ([pscustomobject]@{ PendingFileOperations = $true }) @() '' 'General' $null)
 Assert-A6 ('servicing-restart' -in $findings.Id -and 'pending-file-operations' -in $weak.Id) 'WUA restart and pending file moves are separately classified'
+$deep = @(Get-YtfExtendedHealthFindings @([pscustomobject]@{ ConfigManagerErrorCode = 28 }) @([pscustomobject]@{ Id = 153 }) (
+    [pscustomobject]@{ State = (ConvertFrom-YtfDismHealth 'The component store is repairable.' 0) }) ([pscustomobject]@{ InstallerBusy = $true }))
+Assert-A6 ($deep.Count -eq 4 -and 'update-installing' -in $deep.Id -and 'component-store-flag' -in $deep.Id -and
+    (ConvertFrom-YtfDismHealth 'No component store corruption detected.' 1) -eq 'unknown') 'extended findings distinguish WUA, driver, storage and DISM errors'
 $delta = Compare-YtfMetrics @{ PageFileUsedMiB = 512; SystemFreeBytes = 1024 } @{ PageFileUsedMiB = 256; SystemFreeBytes = 2048 }
 Assert-A6 ($delta.PageFileUsedMiB.Delta -eq -256 -and $delta.SystemFreeBytes.Delta -eq 1024 -and $delta.CpuPercent.Evidence -eq 'unavailable') 'pagefile and free-space differences retain unknown samples'
 Assert-A6 ($catalog.Count -eq 8 -and @($catalog | Where-Object { $_.variants.x86.bytes -gt 0 -and $_.variants.x64.bytes -gt 0 }).Count -eq 8) 'eight downloadable packages have pins for both architectures'
@@ -66,6 +70,10 @@ try {
     $refused = $false
     try { Expand-YtfPackage $bad (Join-Path $temp 'unsafe') } catch { $refused = $_.Exception.Message -like '*unsafe-archive-entry*' }
     Assert-A6 ($refused -and -not (Test-Path -LiteralPath (Join-Path $temp 'outside.exe'))) 'invalid ZIP is refused without extracting'
+    $unsafeNetwork = $false
+    try { Get-YtfPackage 'http://localhost/fixture.zip' (Join-Path $temp 'network.zip') 2 }
+    catch { $unsafeNetwork = $_.Exception.Message -like '*unsafe-redirect*' }
+    Assert-A6 ($unsafeNetwork -and -not (Test-Path -LiteralPath (Join-Path $temp 'network.zip'))) 'package transfer rejects HTTP before opening a file'
     $trace = @{ Downloads = 0; Installations = 0; Measures = 0; Retries = 0 }
     $patchDownload = {
         param($Uri,$Path,$Bytes)
@@ -107,6 +115,10 @@ try {
     $loaded = Read-YtfWizard $active $platform $owner $rev
     $again = Resume-YtfWizard $loaded $active $setup $platform $adapter @($app) $context
     Assert-A6 ($loaded.Phase -eq 'Complete' -and -not $again -and $trace.Installations -eq 1 -and $trace.Measures -eq 1) 'completed wizard has no repeated side effects'
+    $loaded.Phase = 'Measuring'
+    $unchanged = Resume-YtfWizard $loaded $active $setup $platform $adapter @($app) $context
+    Assert-A6 ($unchanged.Id -eq $report.Id -and $trace.Measures -eq 1) 'a committed report is reused if the final journal write was interrupted'
+    Remove-Item -LiteralPath (Join-Path $setup "result-$($report.Id).json")
     $loaded.Phase = 'Optimizing'
     $loaded.Apps[0].Status = 'running'
     Save-YtfWizard $active $loaded
@@ -114,6 +126,7 @@ try {
     Assert-A6 ($resume.Id -eq $report.Id -and $state.Writes -eq 1 -and $trace.Installations -eq 1 -and
         $resume.Details.Applications[0].Code -eq 'found-after-interruption') 'interruption resumes from existing transaction and detected executable'
     $context.Detect = { param($package,$run) }
+    Remove-Item -LiteralPath (Join-Path $setup "result-$($report.Id).json")
     $loaded.Phase = 'Installing'
     $loaded.Apps[0].Status = 'running'
     $declined = Resume-YtfWizard $loaded $active $setup $platform $adapter @($app) $context
@@ -124,6 +137,10 @@ try {
     $ready.Current = [pscustomobject]@{ KeyExists = $true; Exists = $true; Kind = 'DWord'; Value = 2 }
     $staleResult = Resume-YtfWizard $stale $active $setup $platform $adapter @() $context
     Assert-A6 ($staleResult.Operations[0].Code -eq 'changed-since-preview' -and $state.Writes -eq 1) 'changed snapshot is skipped after resuming'
+    $fakeRecovery = Join-Path $setup 'recovery.json'
+    $unknownReport = Join-Path $setup 'result-readme.json'
+    Set-Content -LiteralPath $unknownReport '{}'
+    Assert-A6 (@(Get-YtfLocalReports $setup).Count -eq 2 -and (Test-Path -LiteralPath $fakeRecovery)) 'report browsing only selects bounded generated report files'
     $payload = ConvertTo-YtfReportEnvelope $report
     Assert-A6 ($payload.version -eq '0.1.0-alpha.6' -and -not $payload.Contains('Details') -and
         -not (($payload | ConvertTo-Json -Depth 10) -match 'SystemFreeBytes|vlc|SessionId')) 'wizard metrics and package history stay local'

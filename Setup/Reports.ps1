@@ -111,3 +111,49 @@ function Compare-YtfBaseline([string]$State, $Platform, [string]$Owner, $Metrics
         Metrics = Compare-YtfMetrics $snapshot.Metrics $Metrics
     }
 }
+
+function Get-YtfLocalReports([string]$State) {
+    if (-not (Test-Path -LiteralPath $State -PathType Container)) { return }
+    Get-ChildItem -LiteralPath $State -File -Filter 'result-*.json' |
+        Where-Object { $_.Name -match '^result-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$' -and
+            -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $_.Length -le 64KB } |
+        Sort-Object LastWriteTimeUtc -Descending
+}
+
+function Show-YtfLocalReports([string]$State, [string]$CatalogReport) {
+    $files = @(Get-YtfLocalReports $State | Select-Object -First 20)
+    if ($CatalogReport -and (Test-Path -LiteralPath $CatalogReport -PathType Leaf)) {
+        Write-Host '[К] Последний отчёт каталога'
+    }
+    for ($i = 0; $i -lt $files.Count; $i++) {
+        Write-Host "$($i + 1). $($files[$i].LastWriteTime) | $($files[$i].Name)"
+    }
+    if (-not $files.Count -and (-not $CatalogReport -or -not (Test-Path -LiteralPath $CatalogReport -PathType Leaf))) {
+        Write-Host 'Отчётов пока нет.'
+        return
+    }
+    if ($files.Count) { Write-Host '[А] Удалить старые отчёты, сохранив 20 последних и отчёт активного мастера' }
+    $choice = Read-Host 'Номер или Enter для выхода'
+    if ($choice -eq 'А') {
+        $protected = $null
+        $wizard = Join-Path (Split-Path -Parent $State) 'wizard-active.json'
+        if (Test-Path -LiteralPath $wizard -PathType Leaf) {
+            if ((Get-Item -LiteralPath $wizard).Length -gt 256KB) { throw 'Не удалось прочитать журнал мастера. Очистка отменена.' }
+            $id = (Get-Content -LiteralPath $wizard -Raw -Encoding UTF8 | ConvertFrom-Json).ReportId
+            $protected = "result-$id.json"
+        }
+        $old = @(Get-YtfLocalReports $State | Select-Object -Skip 20 | Where-Object Name -ne $protected)
+        if ($old.Count -and (Read-Host "Удалить $($old.Count) старых отчётов? Введите 1") -eq '1') {
+            foreach ($file in $old) { Remove-Item -LiteralPath $file.FullName }
+        }
+        return
+    }
+    if ($choice -eq 'К' -and $CatalogReport -and (Test-Path -LiteralPath $CatalogReport -PathType Leaf)) {
+        if ((Get-Item -LiteralPath $CatalogReport).Length -le 64KB) { Get-Content -LiteralPath $CatalogReport -Encoding UTF8 }
+        return
+    }
+    $index = 0
+    if ([int]::TryParse($choice, [ref]$index) -and $index -ge 1 -and $index -le $files.Count) {
+        Show-YtfRun (Get-Content -LiteralPath $files[$index - 1].FullName -Raw -Encoding UTF8 | ConvertFrom-Json)
+    }
+}
