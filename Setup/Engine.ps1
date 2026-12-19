@@ -88,6 +88,27 @@ function Exit-YtfMachineLock($Mutex) {
     }
 }
 
+function Resolve-YtfJournalRule($Rule, $Entry) {
+    $revision = if ($null -eq $Entry.RuleRevision) { 1 } else { $Entry.RuleRevision }
+    if ($revision -isnot [int] -and $revision -isnot [long]) { throw 'invalid-rule-revision' }
+    if ($revision -eq $Rule.RuleRevision) { return $Rule }
+    if ($revision -ne 1 -or $Rule.RuleRevision -ne 2) { throw 'unsupported-rule-revision' }
+    $priorKey = switch ($Rule.Id) {
+        'edge-startup-boost' { 'SOFTWAREPoliciesMicrosoftEdge' }
+        'edge-background' { 'SOFTWAREPoliciesMicrosoftEdge' }
+        'chrome-background' { 'SOFTWAREPoliciesGoogleChrome' }
+        'delivery-no-peers' { 'SOFTWAREPoliciesMicrosoftWindowsDeliveryOptimization' }
+        'startup-steam' { 'SoftwareMicrosoftWindowsCurrentVersionRun' }
+        'startup-spotify' { 'SoftwareMicrosoftWindowsCurrentVersionRun' }
+        default { throw 'invalid-legacy-rule' }
+    }
+    $legacy = $Rule.PSObject.Copy()
+    $legacy.Key = $priorKey
+    $legacy.RuleRevision = 1
+    $legacy.Resource = "$($Rule.Resource)-alpha4"
+    return $legacy
+}
+
 function Read-YtfJournal([string]$State, [string]$Owner) {
     $path = Join-Path $State 'recovery.json'
     if (-not [IO.File]::Exists($path)) { return [pscustomobject]@{ Schema = 1; Owner = $Owner; Transactions = @() } }
@@ -106,7 +127,7 @@ function Read-YtfJournal([string]$State, [string]$Owner) {
         foreach ($entry in $transaction.Entries) {
             if ($entry.Id -isnot [string] -or -not $rules.ContainsKey($entry.Id) -or $seen.ContainsKey($entry.Id)) { throw 'invalid-rule' }
             $seen[$entry.Id] = $true
-            $rule = $rules[$entry.Id]
+            $rule = Resolve-YtfJournalRule $rules[$entry.Id] $entry
             $target = Get-YtfTarget $rule
             if ($entry.Status -notin @('pending', 'applied', 'restored') -or
                 -not (Test-YtfOriginal $rule $entry.Before) -or -not (Test-YtfSnapshot $rule $entry.After) -or
@@ -171,7 +192,7 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
                 [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'already-set' }
                 continue
             }
-            $entry = [pscustomobject]@{ Id = $id; Status = 'pending'; Before = $current; After = $target }
+            $entry = [pscustomobject]@{ Id = $id; RuleRevision = $rule.RuleRevision; Status = 'pending'; Before = $current; After = $target }
             $transaction.Entries += $entry
             Save-YtfJson $path $journal 4MB
             try {
@@ -216,18 +237,18 @@ function Invoke-YtfRestore($Platform, [string]$State, [string]$Owner, $Adapter, 
             $active = @($transaction.Entries | Where-Object Status -ne 'restored')
             if ($active.Count -eq 0) { continue }
             if ($TransactionId -and $transaction.Id -cne $TransactionId) {
-                foreach ($entry in $active) { $newer[$rules[$entry.Id].Resource] = $true }
+                foreach ($entry in $active) { $newer[(Resolve-YtfJournalRule $rules[$entry.Id] $entry).Resource] = $true }
                 continue
             }
             if ($RuleId) { $active = @($active | Where-Object Id -eq $RuleId) }
             if ($active.Count -eq 0) {
                 if ($TransactionId) { return }
-                foreach ($entry in $transaction.Entries | Where-Object Status -ne 'restored') { $newer[$rules[$entry.Id].Resource] = $true }
+                foreach ($entry in $transaction.Entries | Where-Object Status -ne 'restored') { $newer[(Resolve-YtfJournalRule $rules[$entry.Id] $entry).Resource] = $true }
                 continue
             }
             [array]::Reverse($active)
             foreach ($entry in $active) {
-                $rule = $rules[$entry.Id]
+                $rule = Resolve-YtfJournalRule $rules[$entry.Id] $entry
                 if (-not (Test-YtfRulePlatform $rule $Platform)) {
                     [pscustomobject]@{ Id = $entry.Id; Status = 'blocked'; Code = 'unsupported' }
                     continue

@@ -72,7 +72,7 @@
         $policy.Access = 'Administrator'
         $policy.Risk = 'conditional'
         $policy.Kind = 'DWord'
-        $policy.Key = if ($policy.Application -eq 'Edge') { 'SOFTWAREPoliciesMicrosoftEdge' } else { 'SOFTWAREPoliciesGoogleChrome' }
+        $policy.Key = if ($policy.Application -eq 'Edge') { 'SOFTWARE\Policies\Microsoft\Edge' } else { 'SOFTWARE\Policies\Google\Chrome' }
         $policy.Profiles = @()
         $policy.Purposes = @('General', 'Media', 'Gaming', 'Office')
         $policy.Dependencies = 'Установленный браузер и локальный ПК без действующей политики'
@@ -82,7 +82,7 @@
     $rules += @{
         Id = 'delivery-no-peers'; Name = 'Обновления: скачивать без обмена с другими ПК'
         Category = 'Обновления'; Provider = 'MachineRegistry'; Access = 'Administrator'; Risk = 'conditional'
-        Key = 'SOFTWAREPoliciesMicrosoftWindowsDeliveryOptimization'; ValueName = 'DODownloadMode'; Kind = 'DWord'
+        Key = 'SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'; ValueName = 'DODownloadMode'; Kind = 'DWord'
         Target = 0; Profiles = @(); Purposes = @('General', 'Media', 'Office', 'Gaming')
         Dependencies = 'Локальный ПК без действующей политики Delivery Optimization'
         Verification = 'Проверить режим Delivery Optimization после обновления политик Windows'
@@ -90,13 +90,13 @@
         Caveat = 'Обновления продолжают загружаться по HTTP. Локальная сеть может потерять экономию трафика на нескольких ПК.'
     }
     $startupApps = @(
-        @{ Id = 'startup-steam'; Name = 'Steam: убрать запуск при входе'; Application = 'Steam'; ValueName = 'Steam'; FileName = 'steam.exe'; Arguments = '-silent'; Publisher = 'Valve( Corp(oration)?.?)?'; Purposes = @('General', 'Media', 'Office', 'Gaming') }
+        @{ Id = 'startup-steam'; Name = 'Steam: убрать запуск при входе'; Application = 'Steam'; ValueName = 'Steam'; FileName = 'steam.exe'; Arguments = '-silent'; Publisher = 'Valve( Corp(oration)?\.?)?'; Purposes = @('General', 'Media', 'Office', 'Gaming') }
         @{ Id = 'startup-spotify'; Name = 'Spotify: убрать запуск при входе'; Application = 'Spotify'; ValueName = 'Spotify'; FileName = 'Spotify.exe'; Arguments = '(?:--autostart(?: --minimized)?|--minimized)'; Publisher = 'Spotify( AB)?'; Purposes = @('General', 'Media', 'Office', 'Gaming') }
     )
     foreach ($app in $startupApps) {
         $app.Provider = 'Startup'
         $app.Category = 'Автозагрузка'
-        $app.Key = 'SoftwareMicrosoftWindowsCurrentVersionRun'
+        $app.Key = 'Software\Microsoft\Windows\CurrentVersion\Run'
         $app.Kind = 'StartupCommand'
         $app.TargetPresent = $false
         $app.Target = $null
@@ -147,6 +147,10 @@
         $rule = $common.Clone()
         foreach ($entry in $values.GetEnumerator()) { $rule[$entry.Key] = $entry.Value }
         if (-not $rule.ContainsKey('Purposes')) { $rule.Purposes = @('General', 'Media', 'Office', 'Gaming') }
+        if ($rule.Id -in @('edge-startup-boost','edge-background','chrome-background','delivery-no-peers','startup-steam','startup-spotify')) {
+            $rule.RuleRevision = 2
+        }
+        if (-not $rule.ContainsKey('RuleRevision')) { $rule.RuleRevision = 1 }
         if (-not $rule.ContainsKey('Resource')) { $rule.Resource = $rule.Id }
         [pscustomobject]$rule
     }

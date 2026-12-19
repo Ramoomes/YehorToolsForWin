@@ -7,8 +7,8 @@
     "Restore-YehorSetup.ps1": "a91c3bfab8cc00323aada6ad8286745ddab0e7236df7bb237ed6a18c7136df32",
     "Setup/Platform.ps1": "9d9643184237c85fdc1d208bb93252c8e0b5be14e1d0fc2c3798485a04ff2c91",
     "Setup/Adapters.ps1": "09eaa950543b02d4095888a2ae9cc42aa192e9b8b4cd80eb20ccff0cd7ad4247",
-    "Setup/Engine.ps1": "c1f57bbab1d46425f20b4fc93b1bed4909c6e155ed719578bac7cf84fc86cb34",
-    "Setup/Catalog.ps1": "958514a68355f1bb28721d63caa1d07e6ae4c8a1ad98a2fc927eba389926ce09",
+    "Setup/Engine.ps1": "384307f222cadc1ece9f2091e12ec25912755d32296f3c67e43a8ffd2ba6ab68",
+    "Setup/Catalog.ps1": "776472ee3d4022ba53a9c04fd46a7da72fad55ff2f6a3cbeed47972154a33026",
     "Setup/Diagnostics.ps1": "639574214a93cd0f1125ed91e674d8e4bccfe1ba3963cd9c4e565c4877a74315",
     "Setup/Console.ps1": "512b8006ee4b1605a82417995f05cd96201917a7771cebc9502cb33b9db22df9",
     "Setup/Reports.ps1": "cdfb30e2b73412391cc03716214662b256e45ac0f8184dca8bf61afd81cdebff"
