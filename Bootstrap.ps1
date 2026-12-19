@@ -5,9 +5,15 @@ param(
     [ValidatePattern('^[a-f0-9]{40}$')][string]$ExpectedRevision,
     [ValidatePattern('^[a-f0-9]{40}$')][string]$LocalRevision,
     [string]$StateRoot,
-    [string]$InstallRoot
+    [string]$InstallRoot,
+    [uri]$GatewayUri = 'https://yehortools-gateway.ordo-bot.workers.dev'
 )
 $ErrorActionPreference = 'Stop'
+if (-not $GatewayUri.IsAbsoluteUri -or $GatewayUri.Scheme -ne 'https' -or -not $GatewayUri.Host -or
+    $GatewayUri.AbsolutePath -ne '/' -or $GatewayUri.UserInfo -or $GatewayUri.Query -or $GatewayUri.Fragment) {
+    throw 'Адрес шлюза должен быть HTTPS-адресом без пути, параметров и учётных данных.'
+}
+$gateway = $GatewayUri.GetLeftPart([UriPartial]::Authority)
 if ($ExpectedRevision -and $LocalRevision) { throw 'Укажите только один источник ревизии.' }
 $manifestPath = Join-Path $PSScriptRoot 'Catalog/release-files.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -34,7 +40,7 @@ function Assert-YtfBundle([string]$Directory) {
 }
 function Start-YtfRelease([string]$Directory) {
     Assert-YtfBundle $Directory
-    $options = @{ SelfTest = $SelfTest }
+    $options = @{ SelfTest = $SelfTest; GatewayUri = $GatewayUri }
     if ($StateRoot) { $options.StateRoot = $StateRoot }
     if ($ExpectedRevision) { $options.Revision = $ExpectedRevision }
     if ($LocalRevision) { $options.Revision = $LocalRevision }
@@ -55,7 +61,6 @@ if (Test-Path -LiteralPath $destination) {
     return
 }
 
-$gateway = 'https://yehortools-gateway.ordo-bot.workers.dev'
 $previousTls = [Net.ServicePointManager]::SecurityProtocol
 $staging = $null
 try {

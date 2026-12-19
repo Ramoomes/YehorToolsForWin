@@ -3,11 +3,16 @@
 param(
     [ValidatePattern('^[a-f0-9]{40}$')][string]$Revision = ('0' * 40),
     [switch]$SelfTest,
-    [string]$StateRoot
+    [string]$StateRoot,
+    [uri]$GatewayUri = 'https://yehortools-gateway.ordo-bot.workers.dev'
 )
 $ErrorActionPreference = 'Stop'
 $version = '0.1.0-alpha.4'
-$gateway = 'https://yehortools-gateway.ordo-bot.workers.dev'
+if (-not $GatewayUri.IsAbsoluteUri -or $GatewayUri.Scheme -ne 'https' -or -not $GatewayUri.Host -or
+    $GatewayUri.AbsolutePath -ne '/' -or $GatewayUri.UserInfo -or $GatewayUri.Query -or $GatewayUri.Fragment) {
+    throw 'Адрес шлюза должен быть HTTPS-адресом без пути, параметров и учётных данных.'
+}
+$gateway = $GatewayUri.GetLeftPart([UriPartial]::Authority)
 $catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Catalog\apps.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $catalog = @($catalog)
 if ($SelfTest) {
@@ -204,7 +209,7 @@ try {
             }
             '4' { $last = Join-Path $state 'LastReport.json'; if (Test-Path -LiteralPath $last) { Get-Content -LiteralPath $last -Encoding UTF8 } else { Write-Host 'Отчёта пока нет.' } }
             '5' {
-                try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -StateRoot (Join-Path $state 'Setup') -Revision $Revision }
+                try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -StateRoot (Join-Path $state 'Setup') -Revision $Revision -GatewayUri $GatewayUri }
                 catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
             }
             '0' { return }

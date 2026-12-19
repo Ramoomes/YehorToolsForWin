@@ -1,7 +1,7 @@
 const alpha3Operations = new Set(["transparency", "window-animation", "taskbar-animation", "game-background-recording"]);
 const alpha4Operations = new Set([
   ...alpha3Operations, "edge-startup-boost", "edge-background", "chrome-background",
-  "delivery-no-peers", "startup-steam", "startup-spotify", "power-balanced", "power-saver-battery",
+  "delivery-no-peers", "startup-steam", "startup-spotify", "power-balanced", "power-saver-battery", "search-manual-hdd",
 ]);
 const statuses = {
   applied: new Set(["verified"]),

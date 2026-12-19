@@ -11,7 +11,7 @@ foreach ($entry in $manifest.Files.PSObject.Properties) {
 $mock = @{ Bundle = [pscustomobject]@{ revision = $rev; version = $manifest.Version; files = [pscustomobject]$fakeFiles }; Requests = 0 }
 $mockRequest = {
     param($Uri, $TimeoutSec, $MaximumRedirection)
-    if ($Uri -notlike 'https://*/bundle-alpha4' -or $MaximumRedirection -ne 0 -or $TimeoutSec -le 0) { throw 'invalid-HTTP-request' }
+    if ($Uri -cne 'https://ytf.test/bundle-alpha4' -or $MaximumRedirection -ne 0 -or $TimeoutSec -le 0) { throw 'invalid-HTTP-request' }
     $mock.Requests++
     return $mock.Bundle
 }.GetNewClosure()
@@ -24,29 +24,35 @@ try {
     Write-Output 'ok 1 - offline bootstrap uses trusted manifest'
 
     $directory = Join-Path $temp 'verified'
-    $output = & $loader -SelfTest -ExpectedRevision $rev -InstallRoot $directory
+    $output = & $loader -SelfTest -ExpectedRevision $rev -GatewayUri 'https://ytf.test' -InstallRoot $directory
     if ($output.Count -ne 2 -or $mock.Requests -ne 1) { throw 'The release was not downloaded and checked once.' }
     if (-not (Test-Path -LiteralPath (Join-Path $directory "$rev/Restore-YehorSetup.ps1"))) { throw 'Missing recovery entry point.' }
     Write-Output 'ok 2 - pinned release and recovery are installed'
 
-    $output = & $loader -SelfTest -ExpectedRevision $rev -InstallRoot $directory
+    $output = & $loader -SelfTest -ExpectedRevision $rev -GatewayUri 'https://ytf.test' -InstallRoot $directory
     if ($output.Count -ne 2 -or $mock.Requests -ne 1) { throw 'Installed version did not work offline.' }
     Write-Output 'ok 3 - verified installed version launches without network'
 
     $mock.Bundle.files.'Setup/Engine.ps1'.content = 'YWJj'
     $rejected = $false
     $broken = Join-Path $temp 'broken'
-    try { & $loader -SelfTest -ExpectedRevision $rev -InstallRoot $broken } catch { $rejected = $_.Exception.Message -like 'integrity-check-failed:*' }
+    try { & $loader -SelfTest -ExpectedRevision $rev -GatewayUri 'https://ytf.test' -InstallRoot $broken } catch { $rejected = $_.Exception.Message -like 'integrity-check-failed:*' }
     if (-not $rejected -or @(Get-ChildItem -LiteralPath $broken -Force).Count -ne 0) { throw 'Invalid bundle leaked into installed versions.' }
     Write-Output 'ok 4 - changed payload is rejected and staging removed'
 
     $mock.Bundle.revision = 'f' * 40
     $rejected = $false
     $wrongRevision = Join-Path $temp 'wrong-revision'
-    try { & $loader -SelfTest -ExpectedRevision $rev -InstallRoot $wrongRevision } catch { $rejected = $_.Exception.Message -eq 'unexpected-release-revision' }
+    try { & $loader -SelfTest -ExpectedRevision $rev -GatewayUri 'https://ytf.test' -InstallRoot $wrongRevision } catch { $rejected = $_.Exception.Message -eq 'unexpected-release-revision' }
     if (-not $rejected -or (Test-Path -LiteralPath $wrongRevision)) { throw 'Unexpected revision was accepted.' }
     Write-Output 'ok 5 - unexpected revision is rejected before installation'
+
+    $rejected = $false
+    try { & $loader -SelfTest -ExpectedRevision $rev -GatewayUri 'http://ytf.test' -InstallRoot (Join-Path $temp 'insecure') }
+    catch { $rejected = $true }
+    if (-not $rejected -or $mock.Requests -ne 3) { throw 'HTTP gateway was not rejected before network use.' }
+    Write-Output 'ok 6 - explicitly configured staging must use HTTPS'
 } finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
 }
-Write-Output 'Bootstrap: 5 checks passed'
+Write-Output 'Bootstrap: 6 checks passed'

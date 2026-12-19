@@ -1,16 +1,16 @@
 {
   "Version": "0.1.0-alpha.4",
   "Files": {
-    "Launcher.ps1": "91ac60b185b95039eabbbaf6c9b7916ca70720eaccfd0a70ce0b5fa0aa94f693",
+    "Launcher.ps1": "b03bc43b9c4a9217057ff5716107c400ad6e9b815e3e350028a08fdc9f13d94b",
     "Catalog/apps.json": "c66175f1abcd843cfb14463504956b14ab4e7533812cbd7694b2dc25b9507602",
-    "YehorSetup.ps1": "96e2c3eb5a743a834c921923f1b48c07f089206804db95dc361ef4a8dcafe3c6",
-    "Restore-YehorSetup.ps1": "441e56e929cdc5b1c81d5962ca06eef71c9f8c263c327f406279ae882da88c98",
+    "YehorSetup.ps1": "e601bfe22aa41f6a8be599e97fb61f9c8a1914cb25fd350d9e16c6bcf1819485",
+    "Restore-YehorSetup.ps1": "a91c3bfab8cc00323aada6ad8286745ddab0e7236df7bb237ed6a18c7136df32",
     "Setup/Platform.ps1": "9d9643184237c85fdc1d208bb93252c8e0b5be14e1d0fc2c3798485a04ff2c91",
-    "Setup/Adapters.ps1": "97d2233634d11e4a27fe6cc8e46e3a4bfeafbe4a07b93c5071ddcb926bfe8b33",
-    "Setup/Engine.ps1": "93598d0fb05c591f30f2d2e89e84c4af307b3aa4edd3dd7c97db6f6f3333ed18",
-    "Setup/Catalog.ps1": "87a6b7012ce3cd2576f99e5cf69974bf0d9c95b1f6ad52fb7e884130292852d9",
-    "Setup/Diagnostics.ps1": "a79d713613f898cd541038dbae0772a10d0f549b4d2a777a1c3f50435b3167f0",
-    "Setup/Console.ps1": "8fcc59ea19139dcc70e761253d7e737aba2a6eab4747f88239b13350ab3ca00f",
-    "Setup/Reports.ps1": "fffb9fb26a0a30fe883cd3ccfaf49032238476baf6011342cb3b8d7664a1c4ff"
+    "Setup/Adapters.ps1": "09eaa950543b02d4095888a2ae9cc42aa192e9b8b4cd80eb20ccff0cd7ad4247",
+    "Setup/Engine.ps1": "c1f57bbab1d46425f20b4fc93b1bed4909c6e155ed719578bac7cf84fc86cb34",
+    "Setup/Catalog.ps1": "958514a68355f1bb28721d63caa1d07e6ae4c8a1ad98a2fc927eba389926ce09",
+    "Setup/Diagnostics.ps1": "639574214a93cd0f1125ed91e674d8e4bccfe1ba3963cd9c4e565c4877a74315",
+    "Setup/Console.ps1": "512b8006ee4b1605a82417995f05cd96201917a7771cebc9502cb33b9db22df9",
+    "Setup/Reports.ps1": "cdfb30e2b73412391cc03716214662b256e45ac0f8184dca8bf61afd81cdebff"
   }
 }

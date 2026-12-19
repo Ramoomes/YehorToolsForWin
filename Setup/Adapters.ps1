@@ -77,7 +77,7 @@ function Get-YtfStartupExecutable($Rule, [string]$Value) {
     if ($Value.Length -gt 1024 -or $Value -notmatch '^"(?<file>[A-Za-z]:\\[^"\r\n]+)" (?<flags>[^"\r\n]+)$') { return }
     $file = $Matches.file
     $flags = $Matches.flags
-    if ($flags -notmatch ('^(?:' + $Rule.Arguments + ')$') -or [IO.Path]::GetFileName($file) -ine $Rule.FileName) { return }
+    if ($flags -notmatch ('^(?:' + $Rule.Arguments + ')$') -or ($file -split '\\')[-1] -ine $Rule.FileName) { return }
     return $file
 }
 
@@ -120,6 +120,36 @@ function Get-YtfPowerSnapshot($Rule) {
     return $result
 }
 
+function Resolve-YtfSearchMode([string]$StartType, $DelayedStart) {
+    if ($StartType -eq 'Manual') { return 'Manual' }
+    if ($StartType -eq 'Automatic' -and $DelayedStart.Exists -and $DelayedStart.Kind -eq 'DWord' -and $DelayedStart.Value -eq 1) {
+        return 'DelayedAuto'
+    }
+    return $null
+}
+
+function Get-YtfSearchSnapshot {
+    $service = Get-Service -Name WSearch -ErrorAction SilentlyContinue
+    if (-not $service) { return [pscustomobject]@{ Blocked = 'service-unavailable' } }
+    $delay = Get-YtfRegistrySnapshot LocalMachine 'SYSTEM\CurrentControlSet\Services\WSearch' 'DelayedAutoStart' (Get-YtfNativeView)
+    $mode = Resolve-YtfSearchMode ([string]$service.StartType) $delay
+    if (-not $mode) { return [pscustomobject]@{ Blocked = 'service-mode-unrecognized' } }
+    $result = [pscustomobject]@{ KeyExists = $true; Exists = $true; Kind = 'ServiceMode'; Value = $mode; Eligibility = $null }
+    if ($mode -eq 'Manual') { return $result }
+    if (@($service.DependentServices).Count) { $result.Eligibility = 'service-has-dependents'; return $result }
+    $disk = Get-YtfSystemPhysicalDisk $env:SystemDrive
+    if (-not $disk -or $disk.MediaType -ne 'HDD' -or $disk.HealthStatus -ne 'Healthy') {
+        $result.Eligibility = 'no-healthy-system-hdd'
+        return $result
+    }
+    $instance = Get-CimInstance Win32_Service -Filter "Name='WSearch' AND State='Running'" -OperationTimeoutSec 5 -ErrorAction Stop
+    $counter = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "Name='SearchIndexer'" -OperationTimeoutSec 5 -ErrorAction Stop
+    if (-not $instance.ProcessId -or $instance.ProcessId -ne $counter.IDProcess -or $counter.IODataBytesPersec -lt 1MB) {
+        $result.Eligibility = 'no-search-io-evidence'
+    }
+    return $result
+}
+
 function New-YtfAdapter {
     $view = Get-YtfNativeView
     $admin = Test-YtfAdmin
@@ -156,10 +186,10 @@ function Get-YtfAdapterState($Rule, [string]$View, [bool]$Admin, [bool]$MachineA
             return $state
         }
         MachineRegistry {
-            if ($Rule.Application -and (Get-YtfBrowserMajor $Rule.Application) -lt $Rule.MinVersion) {
-                return [pscustomobject]@{ Blocked = 'application-unavailable' }
-            }
             $state = Get-YtfRegistrySnapshot LocalMachine $Rule.Key $Rule.ValueName $View
+            if ($Rule.Application -and (Get-YtfBrowserMajor $Rule.Application) -lt $Rule.MinVersion) {
+                $state | Add-Member -NotePropertyName Eligibility -NotePropertyValue 'application-unavailable'
+            }
             $user = Get-YtfRegistrySnapshot CurrentUser $Rule.Key $Rule.ValueName $View
             if ($user.Exists) { $state | Add-Member -NotePropertyName Blocked -NotePropertyValue 'managed' }
             if ($Rule.Id -eq 'delivery-no-peers') {
@@ -180,6 +210,7 @@ function Get-YtfAdapterState($Rule, [string]$View, [bool]$Admin, [bool]$MachineA
             return $state
         }
         Power { return Get-YtfPowerSnapshot $Rule }
+        Service { return Get-YtfSearchSnapshot }
         default { throw 'unknown-provider' }
     }
 }
@@ -197,6 +228,12 @@ function Set-YtfAdapterState($Rule, $Snapshot, [string]$View, [bool]$Admin, [boo
         Startup {
             if ($Snapshot.Exists -and -not (Test-YtfStartupExecutable $Rule $Snapshot.Value)) { throw 'startup-signature-invalid' }
             Set-YtfRegistrySnapshot CurrentUser $Rule.Key $Rule.ValueName Default $Snapshot
+        }
+        Service {
+            if ($Rule.Id -ne 'search-manual-hdd' -or -not $Snapshot.Exists) { throw 'unsupported-service' }
+            $start = if ($Snapshot.Value -eq 'Manual') { 'demand' } else { 'delayed-auto' }
+            $null = & (Join-Path ([Environment]::SystemDirectory) 'sc.exe') config WSearch 'start=' $start
+            if ($LASTEXITCODE -ne 0) { throw 'service-configuration-failed' }
         }
         Power {
             $schemes = @(Get-YtfPowerIds (Invoke-YtfPowerCfg @('/list')))

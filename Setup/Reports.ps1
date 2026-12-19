@@ -4,6 +4,7 @@
     $report = [pscustomobject]@{
         Id = $id
         Schema = 1
+        Version = '0.1.0-alpha.4'
         Revision = $Revision
         CreatedUtc = [DateTime]::UtcNow.ToString('o')
         Platform = $Platform
@@ -25,8 +26,9 @@
 }
 
 function ConvertTo-YtfReportEnvelope($Report) {
-    $ids = @((Get-YtfRules).Id)
-    if ($null -eq $Report -or $Report.Id -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
+    $version = if ($Report.Version) { $Report.Version } else { '0.1.0-alpha.3' }
+    $ids = if ($version -eq '0.1.0-alpha.3') { @('transparency','window-animation','taskbar-animation','game-background-recording') } else { @((Get-YtfRules).Id) }
+    if ($version -notin @('0.1.0-alpha.3','0.1.0-alpha.4') -or $null -eq $Report -or $Report.Id -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
         $Report.Revision -notmatch '^[a-f0-9]{40}$' -or $Report.Revision -eq ('0' * 40) -or
         $Report.Platform.Architecture -notin @('x86', 'x64') -or $Report.Platform.Build -ne 19045 -or
         $Report.Operations.Count -lt 1 -or $Report.Operations.Count -gt $ids.Count) { throw 'Неподдерживаемый формат отчёта.' }
@@ -48,7 +50,7 @@ function ConvertTo-YtfReportEnvelope($Report) {
         consent = $true
         id = $Report.Id
         revision = $Report.Revision
-        version = '0.1.0-alpha.4'
+        version = $version
         arch = $Report.Platform.Architecture
         build = [int]$Report.Platform.Build
         operations = $ops

@@ -132,6 +132,17 @@
         Verification = 'Проверить GUID активной схемы через powercfg'
         Recovery = 'Вернуть исходную существующую схему, если активная схема не менялась вручную'
     }
+    $rules += @{
+        Id = 'search-manual-hdd'; Name = 'Windows Search: запуск по требованию на HDD'
+        Category = 'Службы'; Provider = 'Service'; Access = 'Administrator'; Risk = 'conditional'; Experimental = $true
+        Kind = 'ServiceMode'; Target = 'Manual'; StartingValue = 'DelayedAuto'
+        Profiles = @(); Purposes = @('General', 'Gaming')
+        Dependencies = 'Legacy, исправный системный HDD, подтверждённый ввод-вывод индексатора и отсутствие зависимых служб'
+        Benefit = 'Убирает отложенный автоматический запуск индексатора. Windows или приложение всё ещё могут запустить службу.'
+        Caveat = 'Поиск по файлам и почте может стать медленнее. Текущий процесс не останавливается; сравнивайте после перезапуска.'
+        Verification = 'Прочитать тип запуска из SCM и проверить поиск после загрузки'
+        Recovery = 'Вернуть отложенный автоматический запуск, если он не был изменён независимо'
+    }
     foreach ($values in $rules) {
         $rule = $common.Clone()
         foreach ($entry in $values.GetEnumerator()) { $rule[$entry.Key] = $entry.Value }
@@ -171,19 +182,37 @@ function New-YtfPlan($Platform, [string]$Preset, [string]$Purpose, $Adapter, $Di
             try {
                 $current = & $Adapter.Read $rule $Adapter
                 $status = Get-YtfCurrentStatus $rule $current $target
+                if ($status -eq 'ready' -and $rule.Experimental -and $Preset -ne 'Legacy') { $status = 'experimental-profile' }
             } catch { $status = 'read-failed' }
+        }
+        $relevant = $Purpose -in $rule.Purposes -and (-not $rule.Experimental -or $Preset -eq 'Legacy')
+        $profileDefault = $rule.Risk -eq 'low' -and $Preset -in $rule.Profiles
+        $recommended = $false
+        $reason = if ($profileDefault) { 'Предлагается в выбранном аппаратном пресете.' }
+            else { 'Применяется только по ручному выбору.' }
+        if ($rule.Risk -eq 'conditional') { $reason = 'Требуется отдельное согласие.' }
+        if ($status -eq 'ready' -and $relevant -and $Preset -in @('Lightweight','Legacy')) {
+            if (($rule.Id -eq 'startup-steam' -and $Purpose -in @('Office','Media')) -or
+                ($rule.Id -eq 'startup-spotify' -and $Purpose -in @('Office','Gaming'))) {
+                $recommended = $true
+                $reason = 'Запись обнаружена. Для этого назначения проверьте, нужен ли запуск при входе.'
+            } elseif ($rule.Id -in @('edge-background','chrome-background','edge-startup-boost')) {
+                $processName = if ($rule.Application -eq 'Edge') { 'msedge' } else { 'chrome' }
+                if (@($Diagnostics.BackgroundApps | Where-Object { $_.Name -eq $processName -and $_.BackgroundOnly }).Count) {
+                    $recommended = $true
+                    $reason = 'Обнаружен браузер без видимого окна. Проверьте, нужна ли его фоновая работа.'
+                }
+            }
         }
         [pscustomobject]@{
             Rule = $rule
             Current = $current
             Target = $target
             Status = $status
-            Suggested = ($status -eq 'ready' -and $rule.Risk -eq 'low' -and $Preset -in $rule.Profiles -and
-                ($null -eq $Diagnostics -or $Diagnostics.Recommendation.Preset -ne 'Standard' -or $Preset -eq 'Legacy'))
-            Relevant = ($Purpose -in $rule.Purposes)
-            Reason = if ($rule.Risk -eq 'conditional') { 'Требуется отдельный выбор и согласие.' }
-                elseif ($Preset -in $rule.Profiles) { 'Входит в выбранный аппаратный пресет.' }
-                else { 'Доступно вручную; пресет сохраняет текущее поведение.' }
+            Suggested = ($status -eq 'ready' -and $relevant -and $profileDefault)
+            Recommended = $recommended
+            Relevant = $relevant
+            Reason = $reason
         }
     }
 }

@@ -167,3 +167,42 @@ test("Scheduled retention deletes bounded expired D1 reports", async (t) => {
   await worker.scheduled(null, { ...settings, SETUP_EXPORT_ENABLED: "1" });
   assert.equal(await settings.SETUP_DB.prepare("SELECT id FROM setup_reports").first(), null);
 });
+
+const alpha4Ref = "d".repeat(40);
+const alpha4 = { ...alpha3, RELEASE_REF: alpha4Ref, RELEASE_VERSION: "0.1.0-alpha.4", ALPHA3_RELEASE_REF: alpha3Ref };
+
+test("Alpha 4 does not replace the Alpha 2 or Alpha 3 bundle", async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    requests.push(new URL(url));
+    return Response.json({ type: "file", encoding: "base64", size: 3, content: "YWJj" });
+  });
+  for (const [path, revision, size] of [
+    ["/bundle", ref, 2], ["/bundle-alpha3", alpha3Ref, 10], ["/bundle-alpha4", alpha4Ref, 11],
+  ]) {
+    requests.length = 0;
+    const bundle = await (await worker.fetch(get(path), alpha4)).json();
+    assert.equal(bundle.revision, revision);
+    assert.equal(Object.keys(bundle.files).length, size);
+    assert.ok(requests.every(url => url.searchParams.get("ref") === revision));
+    assert.equal(Boolean(bundle.files["Setup/Adapters.ps1"]), size === 11);
+  }
+  assert.equal((await worker.fetch(get("/bundle-alpha4"), alpha3)).status, 503);
+  assert.equal((await worker.fetch(get("/bundle-alpha3"), { ...alpha4, ALPHA3_RELEASE_REF: undefined })).status, 503);
+  assert.deepEqual(await (await worker.fetch(get("/version"), alpha4)).json(), { revision: alpha4Ref, version: "0.1.0-alpha.4" });
+});
+
+test("Alpha 4 only accepts its operations from its pinned release", async (t) => {
+  const settings = { ...await withDatabase(t), ...alpha4 };
+  const next = {
+    ...setupReport, id: "62345678-1234-1234-1234-123456789abc", version: alpha4.RELEASE_VERSION, revision: alpha4Ref,
+    operations: [{ id: "search-manual-hdd", status: "applied", code: "verified", details: "local-only" }],
+  };
+  assert.equal((await worker.fetch(postSetup(next), settings)).status, 202);
+  assert.equal((await worker.fetch(postSetup(setupReport), settings)).status, 202);
+  assert.equal((await worker.fetch(postSetup({ ...next, revision: alpha3Ref }), settings)).status, 400);
+  assert.equal((await worker.fetch(postSetup({ ...next, version: setupReport.version, revision: alpha3Ref }), settings)).status, 400);
+  const row = await settings.SETUP_DB.prepare("SELECT payload FROM setup_reports WHERE id = ?").bind(next.id).first();
+  assert.equal(JSON.parse(row.payload).operations[0].id, "search-manual-hdd");
+  assert.ok(!row.payload.includes("local-only"));
+});

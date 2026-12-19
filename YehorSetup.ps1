@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
-    [ValidateSet('Interactive', 'Diagnose', 'DeepDiagnose', 'Plan', 'Apply', 'Restore', 'Export', 'Send', 'CheckUpdate', 'Baseline', 'Compare', 'SelfTest')]
+    [ValidateSet('Interactive', 'Diagnose', 'DeepDiagnose', 'Plan', 'Apply', 'Restore', 'Export', 'Send', 'CheckUpdate', 'Baseline', 'Compare', 'History', 'SelfTest')]
     [string]$Mode = 'Interactive',
     [ValidateSet('Auto', 'Standard', 'Lightweight', 'Legacy', 'Custom')]
     [string]$Preset = 'Auto',
@@ -14,15 +14,23 @@ param(
     [switch]$Consent,
     [string]$StateRoot,
     [string]$ReportPath,
+    [ValidatePattern('^[a-f0-9]{32}$')][string]$TransactionId,
+    [ValidatePattern('^[a-z0-9-]+$')][string]$RuleId,
+    [ValidateRange(3,15)][int]$Samples = 3,
     [ValidatePattern('^[a-f0-9]{40}$')]
-    [string]$Revision = ('0' * 40)
+    [string]$Revision = ('0' * 40),
+    [uri]$GatewayUri = 'https://yehortools-gateway.ordo-bot.workers.dev'
 )
 
 $ErrorActionPreference = 'Stop'
 foreach ($module in @('Platform', 'Adapters', 'Engine', 'Catalog', 'Diagnostics', 'Console', 'Reports')) {
     . (Join-Path $PSScriptRoot "Setup/$module.ps1")
 }
-$gateway = 'https://yehortools-gateway.ordo-bot.workers.dev'
+if (-not $GatewayUri.IsAbsoluteUri -or $GatewayUri.Scheme -ne 'https' -or -not $GatewayUri.Host -or
+    $GatewayUri.AbsolutePath -ne '/' -or $GatewayUri.UserInfo -or $GatewayUri.Query -or $GatewayUri.Fragment) {
+    throw 'Адрес шлюза должен быть HTTPS-адресом без пути, параметров и учётных данных.'
+}
+$gateway = $GatewayUri.GetLeftPart([UriPartial]::Authority)
 if ($Mode -eq 'SelfTest') {
     $rules = @(Get-YtfRules)
     if ($rules.Count -eq 0 -or @($rules.Id | Select-Object -Unique).Count -ne $rules.Count) { throw 'invalid-catalog' }
@@ -72,21 +80,22 @@ $platform = Get-YtfPlatform
 if (-not $platform.Supported) { throw "Целевая система Windows 10 x86/x64. Обнаружено: $($platform.Family) $($platform.Architecture)." }
 if (-not $StateRoot) { $StateRoot = Join-Path $env:LOCALAPPDATA 'YehorToolsForWin/Setup' }
 $state = [IO.Path]::GetFullPath($StateRoot)
-$adapter = New-YtfAdapter
+if ($Mode -eq 'History') { Get-YtfHistory $state (Get-YtfOwner); return }
 if ($Mode -eq 'Restore') {
-    Invoke-YtfRestore $platform $state (Get-YtfOwner) $adapter
+    Invoke-YtfRestore $platform $state (Get-YtfOwner) (New-YtfAdapter) $TransactionId $RuleId
     return
 }
 if ($Mode -eq 'Diagnose') { Get-YtfDiagnostics $platform; return }
 if ($Mode -eq 'DeepDiagnose') { Get-YtfExtendedDiagnostics $platform; return }
 if ($Mode -in @('Baseline', 'Compare')) {
     $problems = New-Object 'System.Collections.Generic.List[object]'
-    $metrics = Get-YtfMetrics $problems
+    $metrics = Get-YtfMetrics $problems -Samples $Samples
     $owner = Get-YtfOwner
     if ($Mode -eq 'Baseline') { Save-YtfBaseline $state $platform $owner $metrics }
     else { Compare-YtfBaseline $state $platform $owner $metrics }
     return
 }
+$adapter = New-YtfAdapter
 $preference = Get-YtfPreferences $state
 if (-not $PSBoundParameters.ContainsKey('Preset')) { $Preset = $preference.Preset }
 if (-not $PSBoundParameters.ContainsKey('Purpose')) { $Purpose = $preference.Purpose }
@@ -98,7 +107,7 @@ if ($Preset -eq 'Auto') { $Preset = $diagnostics.Recommendation.Preset }
 $known = @((Get-YtfRules).Id)
 foreach ($id in @($Include) + @($Exclude)) { if ($id -and $id -notin $known) { throw "Неизвестная настройка: $id" } }
 if ($Mode -in @('Plan', 'Apply')) {
-    $plan = @(New-YtfPlan $platform $Preset $Purpose $adapter)
+    $plan = @(New-YtfPlan $platform $Preset $Purpose $adapter $diagnostics)
     if ($Mode -eq 'Plan') { $plan; return }
     $selection = @($plan | Where-Object {
         if ($_.Status -ne 'ready') { return $false }
@@ -126,17 +135,17 @@ while ($true) {
     Write-Host '[1] Настройки  [2] Пресет и назначение  [3] Диагностика'
     Write-Host '[4] Восстановление  [5] Последний отчёт  [6] Проверить версию'
     Write-Host '[7] Сохранить базовый замер  [8] Сравнить с базовым замером'
-    Write-Host '[9] Задачи и компоненты Windows  [К] Каталог  [0] Назад'
+    Write-Host '[9] Расширенная диагностика  [К] Каталог  [И] История  [0] Назад'
     try {
         switch (Read-Host 'Выбор') {
             '1' {
-                $plan = @(New-YtfPlan $platform $Preset $Purpose $adapter)
+                $plan = @(New-YtfPlan $platform $Preset $Purpose $adapter $diagnostics)
                 $selection = @(Select-YtfPlan $plan)
                 if (-not $selection.Count) { break }
                 Show-YtfPlan $selection
                 if ((Read-Host 'Введите 1 для применения') -ne '1') { break }
                 if (@($selection | Where-Object { $_.Rule.Risk -eq 'conditional' }).Count -and
-                    (Read-Host 'Подтвердите изменение записи игр словом ЗАПИСЬ') -cne 'ЗАПИСЬ') { break }
+                    (Read-Host 'Подтвердите условные изменения словом ПРИМЕНИТЬ') -cne 'ПРИМЕНИТЬ') { break }
                 $problems = New-Object 'System.Collections.Generic.List[object]'
                 $before = Get-YtfMetrics $problems
                 $operations = @(Invoke-YtfApply $platform $state (Get-YtfOwner) $selection $adapter)
@@ -172,8 +181,16 @@ while ($true) {
                 }
             }
             '4' {
-                if ((Read-Host 'Введите 1, чтобы восстановить последнюю активную операцию') -eq '1') {
-                    $restored = @(Invoke-YtfRestore $platform $state (Get-YtfOwner) $adapter)
+                $owner = Get-YtfOwner
+                $history = @(Get-YtfHistory $state $owner | Where-Object Status -ne 'restored')
+                if (-not $history.Count) { Write-Host 'Активных операций в журнале нет.'; break }
+                $history | Select-Object -Last 12 | Format-Table -AutoSize | Out-Host
+                $transaction = Read-Host 'ID операции или Enter для последней'
+                if ($transaction -and $transaction -notmatch '^[a-f0-9]{32}$') { Write-Host 'Неверный ID.'; break }
+                $rule = Read-Host 'ID настройки или Enter для всей операции'
+                if ($rule -and $rule -notin $known) { Write-Host 'Неизвестная настройка.'; break }
+                if ((Read-Host 'Введите 1 для восстановления') -eq '1') {
+                    $restored = @(Invoke-YtfRestore $platform $state $owner $adapter $transaction $rule)
                     if ($restored.Count) { $restored | Format-Table -AutoSize | Out-Host }
                     else { Write-Host 'Активных операций в журнале нет.' }
                 }
@@ -186,7 +203,7 @@ while ($true) {
                     Write-Host $last.FullName
                 } else { Write-Host 'Отчётов пока нет.' }
             }
-            '6' { & $PSCommandPath -Mode CheckUpdate -Revision $Revision | Format-List | Out-Host }
+            '6' { & $PSCommandPath -Mode CheckUpdate -Revision $Revision -GatewayUri $GatewayUri | Format-List | Out-Host }
             '7' {
                 if ((Read-Host 'Введите 1, чтобы записать или заменить базовый замер') -eq '1') {
                     & $PSCommandPath -Mode Baseline -StateRoot $state -Revision $Revision
@@ -202,6 +219,10 @@ while ($true) {
             }
             '9' {
                 $data = Get-YtfExtendedDiagnostics $platform
+                foreach ($finding in $data.Findings) { Write-Host $finding.Message }
+                if ($data.TemporaryFilesPreview) {
+                    Write-Host "Предпросмотр Temp: $($data.TemporaryFilesPreview.Count) файлов; проверено $($data.TemporaryFilesPreview.Inspected) записей."
+                }
                 Write-Host "Задач доступно: $($data.ScheduledTasks.Count). Компонентов доступно: $($data.Features.Count)."
                 if ($data.ProbeErrors.Count) { Write-Host 'Для части компонентов чтение недоступно.' }
                 if ((Read-Host 'Введите 1, чтобы сохранить результаты локально') -eq '1') {
@@ -211,7 +232,8 @@ while ($true) {
                     Write-Host "Отчёт: $path"
                 }
             }
-            'к' { Show-YtfPlan @(New-YtfPlan $platform $Preset $Purpose $adapter) }
+            'и' { Get-YtfHistory $state (Get-YtfOwner) | Select-Object -Last 24 | Format-Table -AutoSize | Out-Host }
+            'к' { Show-YtfPlan @(New-YtfPlan $platform $Preset $Purpose $adapter $diagnostics) }
             '0' { return }
         }
     } catch { Write-Host "Операция остановлена. $($_.Exception.Message)" -ForegroundColor Yellow }

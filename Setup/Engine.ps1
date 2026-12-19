@@ -2,7 +2,7 @@
     if ($null -eq $Snapshot -or $Snapshot.Exists -isnot [bool]) { return $false }
     if (-not $Snapshot.Exists) { return ($null -eq $Snapshot.Kind -and $null -eq $Snapshot.Value) }
     if ($Snapshot.Kind -cne $Rule.Kind) { return $false }
-    if ($Rule.Kind -eq 'PowerScheme') {
+    if ($Rule.Kind -in @('PowerScheme','ServiceMode')) {
         return ($Snapshot.Value -is [string] -and $Snapshot.Value -in @($Rule.StartingValue, $Rule.Target))
     }
     if ($Rule.Kind -eq 'StartupCommand') {
@@ -12,16 +12,27 @@
     return (($Snapshot.Value -is [int] -or $Snapshot.Value -is [long]) -and $Snapshot.Value -in @(0, 1))
 }
 
+function Test-YtfOriginal($Rule, $Snapshot) {
+    if (-not (Test-YtfSnapshot $Rule $Snapshot)) { return $false }
+    switch ($Rule.Provider) {
+        MachineRegistry { return (-not $Snapshot.Exists) }
+        Startup { return $Snapshot.Exists }
+        { $_ -in @('Power','Service') } { return ($Snapshot.Exists -and $Snapshot.Value -ceq $Rule.StartingValue) }
+        default { return $true }
+    }
+}
+
 function Test-YtfSameState($Left, $Right) {
     if ($null -eq $Left -or $null -eq $Right) { return $false }
     return ($Left.Exists -eq $Right.Exists -and $Left.Kind -ceq $Right.Kind -and $Left.Value -ceq $Right.Value)
 }
 
-function Save-YtfJson([string]$Path, $Value) {
+function Save-YtfJson([string]$Path, $Value, [long]$MaxBytes = [long]::MaxValue) {
     $directory = Split-Path -Parent $Path
     $temporary = Join-Path $directory ('.' + [guid]::NewGuid().ToString('N') + '.tmp')
     try {
         $data = [Text.Encoding]::UTF8.GetBytes(($Value | ConvertTo-Json -Depth 12))
+        if ($data.LongLength -gt $MaxBytes) { throw 'Размер журнала превышает безопасный предел.' }
         $stream = [IO.File]::Open($temporary, 'CreateNew', 'Write', 'None')
         try {
             $stream.Write($data, 0, $data.Length)
@@ -98,7 +109,7 @@ function Read-YtfJournal([string]$State, [string]$Owner) {
             $rule = $rules[$entry.Id]
             $target = Get-YtfTarget $rule
             if ($entry.Status -notin @('pending', 'applied', 'restored') -or
-                -not (Test-YtfSnapshot $rule $entry.Before) -or -not (Test-YtfSnapshot $rule $entry.After) -or
+                -not (Test-YtfOriginal $rule $entry.Before) -or -not (Test-YtfSnapshot $rule $entry.After) -or
                 -not (Test-YtfSameState $entry.After $target)) {
                 throw 'invalid-entry'
             }
@@ -142,16 +153,17 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
                 [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'ineligible' }
                 continue
             }
-            if ($rule.Access -eq 'Administrator' -and -not $machineLock) { $machineLock = Enter-YtfMachineLock $Owner }
             $done++
             Write-Progress -Activity 'YehorSetup' -Status $rule.Name -PercentComplete ([int](100 * ($done - 1) / $Selection.Count))
-            try { $current = & $Adapter.Read $rule $Adapter }
-            catch {
+            try {
+                if ($rule.Access -eq 'Administrator' -and -not $machineLock) { $machineLock = Enter-YtfMachineLock $Owner }
+                $current = & $Adapter.Read $rule $Adapter
+            } catch {
                 [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'read-failed' }
                 continue
             }
             $target = Get-YtfTarget $rule
-            if ((Get-YtfCurrentStatus $rule $current $target) -ne 'ready' -or -not (Test-YtfSameState $current $item.Current)) {
+            if ((Get-YtfCurrentStatus $rule $current $target) -ne 'ready' -or -not (Test-YtfOriginal $rule $current) -or -not (Test-YtfSameState $current $item.Current)) {
                 [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'changed-since-preview' }
                 continue
             }
@@ -161,21 +173,21 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
             }
             $entry = [pscustomobject]@{ Id = $id; Status = 'pending'; Before = $current; After = $target }
             $transaction.Entries += $entry
-            Save-YtfJson $path $journal
+            Save-YtfJson $path $journal 4MB
             try {
                 $rechecked = & $Adapter.Read $rule $Adapter
                 if ((Get-YtfCurrentStatus $rule $rechecked $target) -ne 'ready' -or -not (Test-YtfSameState $rechecked $current)) {
                     $entry.Status = 'restored'
-                    Save-YtfJson $path $journal
+                    Save-YtfJson $path $journal 4MB
                     [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'changed-since-preview' }
                     continue
                 }
                 & $Adapter.Write $rule $target $Adapter
                 $actual = & $Adapter.Read $rule $Adapter
-                if (-not $actual.KeyExists -or -not (Test-YtfSameState $actual $target)) { throw 'verify-failed' }
+                if (-not $actual.KeyExists -or $actual.Blocked -or -not (Test-YtfSameState $actual $target)) { throw 'verify-failed' }
                 $touched[$rule.Resource] = $true
                 $entry.Status = 'applied'
-                Save-YtfJson $path $journal
+                Save-YtfJson $path $journal 4MB
                 [pscustomobject]@{ Id = $id; Status = 'applied'; Code = 'verified' }
             } catch {
                 Write-Verbose $_.Exception.Message
@@ -237,12 +249,17 @@ function Invoke-YtfRestore($Platform, [string]$State, [string]$Owner, $Adapter, 
                         continue
                     }
                     if (-not (Test-YtfSameState $current $entry.Before)) {
+                        $rechecked = & $Adapter.Read $rule $Adapter
+                        if ($rechecked.Blocked -or -not $rechecked.KeyExists -or -not (Test-YtfSameState $rechecked $current)) {
+                            [pscustomobject]@{ Id = $entry.Id; Status = 'blocked'; Code = 'external-change' }
+                            continue
+                        }
                         & $Adapter.Write $rule $entry.Before $Adapter
                         $verified = & $Adapter.Read $rule $Adapter
                         if (-not $verified.KeyExists -or -not (Test-YtfSameState $verified $entry.Before)) { throw 'restore-verify-failed' }
                     }
                     $entry.Status = 'restored'
-                    Save-YtfJson $path $journal
+                    Save-YtfJson $path $journal 4MB
                     [pscustomobject]@{ Id = $entry.Id; Status = 'restored'; Code = 'verified' }
                 } catch {
                     [pscustomobject]@{ Id = $entry.Id; Status = 'blocked'; Code = 'restore-failed' }
