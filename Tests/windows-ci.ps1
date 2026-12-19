@@ -7,7 +7,7 @@ if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or $PSVersionTa
     throw 'Wrong Windows PowerShell runtime.'
 }
 $root = Split-Path -Parent $PSScriptRoot
-foreach ($test in @('setup.tests.ps1','alpha4.tests.ps1','contracts.tests.ps1','alpha5.tests.ps1','bootstrap.tests.ps1','alpha6.tests.ps1')) {
+foreach ($test in @('setup.tests.ps1','alpha4.tests.ps1','contracts.tests.ps1','alpha5.tests.ps1','bootstrap.tests.ps1','alpha6.tests.ps1','rc1.tests.ps1')) {
     & (Join-Path $PSScriptRoot $test)
 }
 & (Join-Path $root 'Bootstrap.ps1') -SelfTest

@@ -3,11 +3,12 @@
 param(
     [ValidatePattern('^[a-f0-9]{40}$')][string]$Revision = ('0' * 40),
     [switch]$SelfTest,
+    [switch]$Wizard,
     [string]$StateRoot,
     [uri]$GatewayUri = 'https://yehortools-gateway.ordo-bot.workers.dev'
 )
 $ErrorActionPreference = 'Stop'
-$version = '0.1.0-alpha.6'
+$version = '0.1.0-rc.1'
 if (-not $GatewayUri.IsAbsoluteUri -or $GatewayUri.Scheme -ne 'https' -or -not $GatewayUri.Host -or
     $GatewayUri.AbsolutePath -ne '/' -or $GatewayUri.UserInfo -or $GatewayUri.Query -or $GatewayUri.Fragment) {
     throw 'Адрес шлюза должен быть HTTPS-адресом без пути, параметров и учётных данных.'
@@ -37,7 +38,7 @@ $root = Join-Path $state 'Library'
 $results = New-Object 'System.Collections.Generic.List[object]'
 $reportEnabled = $false
 Write-Host "YehorToolsForWin $version | Windows 10 $arch (build $build)"
-if ($Revision -ne ('0' * 40)) {
+if (-not $Wizard -and $Revision -ne ('0' * 40)) {
     Write-Host 'При согласии новые и ожидающие отчёты каталога попадут в очередь для закрытого GitHub.'
     Write-Host 'В отчёте версия, сборка, разрядность, операции и коды ошибок.'
     $reportEnabled = (Read-Host 'Введите 1 для согласия. Enter — только локальные отчёты') -eq '1'
@@ -48,11 +49,14 @@ function Add-Result($App,$Action,$Status,$Code) {
     $results.Add([pscustomobject]@{ app=$App; action=$Action; status=$Status; code=$Code })
 }
 function Find-App($App) { Find-YtfApplication $App $root $arch }
-function Select-Apps($Apps, [switch]$Wizard, [string]$Preset = 'Auto', [string]$Purpose = 'General') {
+function Select-Apps($Apps, [switch]$Wizard, [string]$Preset = 'Auto', [string]$Purpose = 'General', [string]$LibraryRoot = $root) {
     if ($Apps.Count -eq 0) { return }
-    $rows = @(Get-YtfApplicationPlan $Apps $root $platform $Preset $Purpose)
+    $rows = @(Get-YtfApplicationPlan $Apps $LibraryRoot $platform $Preset $Purpose)
     $chosen = @{}
-    for ($i=0; $i -lt $Apps.Count; $i++) { $chosen[$i] = (-not $Wizard -and $Apps[$i].group -eq 'basic' -and $rows[$i].Status -eq 'ready') }
+    for ($i=0; $i -lt $Apps.Count; $i++) {
+        $chosen[$i] = if ($Wizard) { $rows[$i].DefaultSelection }
+            else { $Apps[$i].group -eq 'basic' -and $rows[$i].Status -eq 'ready' }
+    }
     $pos = 0
     try {
         while ($true) {
@@ -65,6 +69,7 @@ function Select-Apps($Apps, [switch]$Wizard, [string]$Preset = 'Auto', [string]$
             }
             Write-Host $Apps[$pos].description
             Write-Host $Apps[$pos].requirements
+            if ($rows[$pos].ExistingAlternative) { Write-Host ('Уже доступно: ' + $rows[$pos].ExistingAlternative) }
             Write-Host 'Стрелки ↑/↓ — выбор | Пробел — отметить/снять | Enter — готово | Esc — назад'
             $key = [Console]::ReadKey($true).Key
             switch ($key) {
@@ -78,9 +83,10 @@ function Select-Apps($Apps, [switch]$Wizard, [string]$Preset = 'Auto', [string]$
     } catch {
         Write-Host 'Клавиатурное меню недоступно. Введите номера через запятую.'
         for ($i=0; $i -lt $Apps.Count; $i++) { Write-Host "$($i+1). $($Apps[$i].category) | $($Apps[$i].name) | $($rows[$i].Status)" }
-        $answer = Read-Host 'Номера через запятую, Enter без программ, X для отмены'
+        $defaults = @(for ($i=0; $i -lt $Apps.Count; $i++) { if ($chosen[$i]) { [string]($i+1) } })
+        $answer = Read-Host "Номера через запятую. Enter оставляет [$($defaults -join ', ')], 0 без программ, X для отмены"
         if ($Wizard -and $answer -eq 'X') { return 'cancelled' }
-        $nums = @($answer -split ',' | ForEach-Object { $_.Trim() })
+        $nums = if ($answer) { @($answer -split ',' | ForEach-Object { $_.Trim() }) } else { $defaults }
         for ($i=0; $i -lt $Apps.Count; $i++) { if ($nums -contains [string]($i+1) -and $rows[$i].Status -eq 'ready') { $Apps[$i] } }
     }
 }
@@ -133,8 +139,20 @@ function Save-Report {
     }
     $results.Clear()
 }
+function Invoke-YtfWizardFromMenu {
+    try {
+        foreach ($module in @('Engine','Catalog','Diagnostics','Console','Reports','Maintenance','Wizard')) {
+            . (Join-Path $PSScriptRoot "Setup/$module.ps1")
+        }
+        Start-YtfWizard $state $root $platform $Revision $catalog {
+            param($apps,$preset,$purpose,$library)
+            Select-Apps $apps -Wizard -Preset $preset -Purpose $purpose -LibraryRoot $library
+        }
+    } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+}
 try {
     Send-Pending
+    if ($Wizard) { Invoke-YtfWizardFromMenu }
     while ($true) {
         Write-Host ''
         Write-Host "YEHORTOOLS | $root"
@@ -176,17 +194,7 @@ try {
                 try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -StateRoot (Join-Path $state 'Setup') -Revision $Revision -GatewayUri $GatewayUri }
                 catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
             }
-            '6' {
-                try {
-                    foreach ($module in @('Engine','Catalog','Diagnostics','Console','Reports','Wizard')) {
-                        . (Join-Path $PSScriptRoot "Setup/$module.ps1")
-                    }
-                    Start-YtfWizard $state $root $platform $Revision $catalog {
-                        param($apps,$preset,$purpose)
-                        Select-Apps $apps -Wizard -Preset $preset -Purpose $purpose
-                    }
-                } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
-            }
+            '6' { Invoke-YtfWizardFromMenu }
             '7' {
                 try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -Mode Diagnose -StateRoot (Join-Path $state 'Setup') -ShowSummary }
                 catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }

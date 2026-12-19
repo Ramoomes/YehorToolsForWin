@@ -13,8 +13,11 @@ const alpha4Files = [...alpha3Files, "Setup/Adapters.ps1"];
 const alpha5Version = "0.1.0-alpha.5";
 const alpha5Files = [...alpha4Files, "Setup/Startup.ps1", "Setup/Maintenance.ps1"];
 const alpha6Version = "0.1.0-alpha.6";
+const alpha6Files = [...alpha5Files, "Setup/Wizard.ps1", "Catalog/Applications.ps1"];
+const rcVersion = "0.1.0-rc.1";
 const releases = [
-  [alpha6Version, "/bundle-alpha6", [...alpha5Files, "Setup/Wizard.ps1", "Catalog/Applications.ps1"], null],
+  [rcVersion, "/bundle-rc1", alpha6Files, null],
+  [alpha6Version, "/bundle-alpha6", alpha6Files, "ALPHA6_RELEASE_REF"],
   [alpha5Version, "/bundle-alpha5", alpha5Files, "ALPHA5_RELEASE_REF"],
   [alpha4Version, "/bundle-alpha4", alpha4Files, "ALPHA4_RELEASE_REF"],
   [alpha3Version, "/bundle-alpha3", alpha3Files, "ALPHA3_RELEASE_REF"],
@@ -118,13 +121,32 @@ export default {
         if (!(await limited(env,request,"version"))) return json({error:"rate-limit-or-disabled"},429);
         return json({revision:env.RELEASE_REF,version:env.RELEASE_VERSION});
       }
-      const bundle = request.method === "GET" && releases.find(([, route]) => path === route);
+      const pin = request.method === "GET" && path.match(/^\/rc1\/([a-f0-9]{40})\/(bootstrap\.ps1|manifest\.json|bundle\.json)$/);
+      if (pin && (env.RC_DELIVERY_ENABLED !== "1" || revisions[rcVersion] !== pin[1])) {
+        return json({error:"release-not-configured"},503);
+      }
+      if (pin && pin[2] !== "bundle.json") {
+        if (!(await limited(env,request,pin[2]))) return json({error:"rate-limit-or-disabled"},429);
+        const name = pin[2] === "bootstrap.ps1" ? "Bootstrap.ps1" : "Catalog/release-files.json";
+        const file = await content({...env,RELEASE_REF:pin[1]},name);
+        return new Response(Uint8Array.from(atob(file.content), c => c.charCodeAt(0)), {headers:{
+          "Content-Type": pin[2] === "manifest.json" ? "application/json" : "text/plain; charset=utf-8",
+          "Cache-Control":"no-store",
+          "X-Content-Type-Options":"nosniff"
+        }});
+      }
+      const bundle = request.method === "GET" && releases.find(([, route]) => path === route || (pin && route === "/bundle-rc1"));
       if (bundle) {
         const [version, , files] = bundle;
+        if (version === rcVersion && env.RC_DELIVERY_ENABLED !== "1") return json({error:"release-not-configured"},503);
         const revision = revisions[version];
         if (!expectedRef.test(revision || "")) return json({error:"setup-release-not-configured"},503);
         if (!(await limited(env,request,path.slice(1)))) return json({error:"rate-limit-or-disabled"},429);
-        const entries = await Promise.all(files.map(async name => [name, await content({...env,RELEASE_REF:revision},name)]));
+        const entries = [];
+        for (let index = 0; index < files.length; index += 5) {
+          entries.push(...await Promise.all(files.slice(index, index + 5).map(async name =>
+            [name, await content({...env,RELEASE_REF:revision},name)])));
+        }
         return json({revision,version,files:Object.fromEntries(entries)});
       }
       if (request.method === "POST" && path === "/setup-report") {

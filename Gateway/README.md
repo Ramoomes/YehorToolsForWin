@@ -65,3 +65,18 @@ wrangler d1 migrations apply yehortools-setup-alpha6 --local --config wrangler.a
 Оба флага изначально выключены. После разрешения на развёртывание сначала проверяется выдача пакетов, затем приём синтетических отчётов и экспорт. Cron обрабатывает максимум одну отправку за вызов, до 96 в сутки при 15-минутном интервале. Записи хранятся семь суток. Экспорт учитывает `Retry-After` при подтверждённом 429. Перед повтором зависшей записи проверьте UUID в GitHub. Очистка D1 не удаляет созданный Issue.
 
 Ограничитель Cloudflare действует по точке присутствия. Пределы Free общие для аккаунта и зависят от остального использования. При включении наблюдайте оборот D1 и вызовы API. [Лимиты D1](https://developers.cloudflare.com/d1/platform/limits/) · [Тарификация D1](https://developers.cloudflare.com/d1/platform/pricing/) · [Лимиты Workers](https://developers.cloudflare.com/workers/platform/limits/)
+
+## RC1 и первый запуск
+
+`wrangler.rc1.example.jsonc` предназначен для отдельного Worker. Укажите полный SHA проверенного RC1 и сохраните предыдущие SHA под их собственными переменными. Клиентский маршрут открывается только с `RC_DELIVERY_ENABLED=1`. Для теста одной команды оставьте выключенными `SETUP_REPORTS_ENABLED` и `SETUP_EXPORT_ENABLED`. Токен GitHub хранится в секрете Worker, для доставки достаточно права чтения содержимого приватного репозитория.
+
+Команды генерации выполняются из **того же checkout**, что и опубликованный SHA:
+
+~~~powershell
+.\Tools\New-LaunchCommand.ps1 -Revision '<полный SHA>' -GatewayUri 'https://<отдельный Worker>'
+.\Tools\New-LaunchCommand.ps1 -Revision '<полный SHA>' -GatewayUri 'https://<отдельный Worker>' -SelfTest
+~~~
+
+Выдача ограничена файлами выпуска и точной ревизией: `/rc1/<SHA>/bootstrap.ps1`, `/rc1/<SHA>/manifest.json` и `/rc1/<SHA>/bundle.json`. Команда сверяет свой SHA загрузчика. Загрузчик сверяет независимый SHA манифеста, затем хеш каждого файла. Маршруты прежних Alpha используют свои SHA и списки. Worker читает GitHub группами до пяти одновременных подключений. Выпуск проверяется на отдельном Worker до публикации команды.
+
+[Ограничения Workers](https://developers.cloudflare.com/workers/platform/limits/) · [Переносимый запуск](../FIRST-RUN.md)

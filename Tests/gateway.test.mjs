@@ -292,11 +292,6 @@ test("Alpha 6 manifest and previous bundles resolve only from their own commits"
     assert.equal(Object.keys(bundle.files).length, count);
     assert.equal(Boolean(bundle.files["Setup/Wizard.ps1"]), count === 15);
     assert.equal(Boolean(bundle.files["Catalog/Applications.ps1"]), count === 15);
-    if (count === 15) {
-      const manifest = JSON.parse(readFileSync(new URL("../Catalog/release-files.json", import.meta.url), "utf8"));
-      assert.equal(bundle.version, manifest.Version);
-      assert.deepEqual(Object.keys(bundle.files).sort(), Object.keys(manifest.Files).sort());
-    }
     assert.ok(paths.every(path => path.searchParams.get("ref") === revision));
   }
   assert.equal((await worker.fetch(get("/bundle-alpha6"), alpha5)).status, 503);
@@ -342,4 +337,51 @@ test("Alpha 6 catalog requires consent and a pinned revision and queues one reda
   await worker.scheduled({}, settings);
   await worker.scheduled({}, settings);
   assert.equal(attempts, 1);
+});
+
+const rcRef = "1".repeat(40);
+const rc = { ...alpha6, RELEASE_REF: rcRef, RELEASE_VERSION: "0.1.0-rc.1", ALPHA6_RELEASE_REF: alpha6Ref, RC_DELIVERY_ENABLED: "1" };
+
+test("RC bootstrap, manifest and bundle are pinned to the same exact SHA", async (t) => {
+  const sources = new Map([
+    ["Bootstrap.ps1", readFileSync(new URL("../Bootstrap.ps1", import.meta.url))],
+    ["Catalog/release-files.json", readFileSync(new URL("../Catalog/release-files.json", import.meta.url))],
+  ]);
+  const manifest = JSON.parse(sources.get("Catalog/release-files.json"));
+  for (const name of Object.keys(manifest.Files)) sources.set(name, readFileSync(new URL("../" + name, import.meta.url)));
+  const requested = [];
+  let inflight = 0;
+  let peak = 0;
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = new URL(input);
+    const name = url.pathname.split("/contents/")[1];
+    requested.push([name, url.searchParams.get("ref")]);
+    inflight++;
+    peak = Math.max(peak, inflight);
+    await new Promise(resolve => setImmediate(resolve));
+    inflight--;
+    const bytes = sources.get(name);
+    assert.ok(bytes);
+    return Response.json({ type: "file", encoding: "base64", size: bytes.length, content: bytes.toString("base64") });
+  });
+  const prefix = "/rc1/" + rcRef;
+  for (const [route, name] of [["bootstrap.ps1", "Bootstrap.ps1"], ["manifest.json", "Catalog/release-files.json"]]) {
+    const response = await worker.fetch(get(prefix + "/" + route), rc);
+    assert.equal(response.status, 200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), sources.get(name));
+  }
+  const packet = await (await worker.fetch(get(prefix + "/bundle.json"), rc)).json();
+  assert.equal(packet.revision, rcRef);
+  assert.equal(packet.version, manifest.Version);
+  assert.deepEqual(Object.keys(packet.files).sort(), Object.keys(manifest.Files).sort());
+  for (const [name, item] of Object.entries(packet.files)) {
+    assert.equal(item.sha256, manifest.Files[name]);
+    assert.deepEqual(Buffer.from(item.content, "base64"), sources.get(name));
+  }
+  assert.ok(requested.every(([name, sha]) => sources.has(name) && sha === rcRef));
+  assert.ok(peak <= 5);
+  assert.equal((await worker.fetch(get(prefix + "/manifest.json"), { ...rc, RC_DELIVERY_ENABLED: "0" })).status, 503);
+  assert.equal((await worker.fetch(get("/rc1/" + alpha6Ref + "/bootstrap.ps1"), rc)).status, 503);
+  assert.equal((await worker.fetch(get("/bundle-alpha6"), rc)).status, 200);
+  assert.ok(requested.slice(-15).every(([, sha]) => sha === alpha6Ref));
 });

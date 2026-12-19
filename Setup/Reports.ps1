@@ -4,7 +4,7 @@
     $report = [pscustomobject]@{
         Id = $id
         Schema = 1
-        Version = '0.1.0-alpha.6'
+        Version = '0.1.0-rc.1'
         Revision = $Revision
         CreatedUtc = [DateTime]::UtcNow.ToString('o')
         Platform = $Platform
@@ -35,6 +35,7 @@ function ConvertTo-YtfReportEnvelope($Report) {
                 'startup-steam','startup-spotify','power-balanced','power-saver-battery','search-manual-hdd') }
         '0.1.0-alpha.5' { @(Get-YtfRules | Where-Object Introduced -ne 'Alpha6' | ForEach-Object Id) }
         '0.1.0-alpha.6' { (Get-YtfRules).Id }
+        '0.1.0-rc.1' { (Get-YtfRules).Id }
     }
     if (-not $ids -or $null -eq $Report -or $Report.Id -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
         $Report.Revision -notmatch '^[a-f0-9]{40}$' -or $Report.Revision -eq ('0' * 40) -or

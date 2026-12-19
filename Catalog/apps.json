@@ -7,19 +7,19 @@
     "version": "26.06",
     "license": "LGPL/BSD/unRAR restrictions",
     "source": "https://www.7-zip.org/",
-    "kind": "msi",
+    "kind": "exe",
     "exe": "7zFM.exe",
     "variants": {
       "x86": {
-        "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606.msi",
-        "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187",
-        "bytes": 1569792,
+        "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606.exe",
+        "sha256": "5e38f80c3752de43887e7a99ad10668c14bf64dcc929a636510b54616ea7dec7",
+        "bytes": 1359350,
         "exe": "7zFM.exe"
       },
       "x64": {
-        "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi",
-        "sha256": "6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f",
-        "bytes": 2003456,
+        "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
+        "sha256": "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec",
+        "bytes": 1659704,
         "exe": "7zFM.exe"
       }
     },
@@ -35,7 +35,7 @@
       "Any"
     ],
     "legacy": true,
-    "msi": "7zip"
+    "installer": "7zip"
   },
   {
     "id": "sumatra",
@@ -148,7 +148,9 @@
         "bytes": 90308608,
         "exe": "firefox.exe"
       }
-    }
+    },
+    "publisher": "Mozilla Corporation",
+    "systemMiB": 512
   },
   {
     "id": "libreoffice",
@@ -184,7 +186,8 @@
         "bytes": 376311808,
         "exe": "soffice.exe"
       }
-    }
+    },
+    "systemMiB": 1536
   },
   {
     "id": "vlc",

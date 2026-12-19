@@ -142,7 +142,7 @@ try {
     Set-Content -LiteralPath $unknownReport '{}'
     Assert-A6 (@(Get-YtfLocalReports $setup).Count -eq 2 -and (Test-Path -LiteralPath $fakeRecovery)) 'report browsing only selects bounded generated report files'
     $payload = ConvertTo-YtfReportEnvelope $report
-    Assert-A6 ($payload.version -eq '0.1.0-alpha.6' -and -not $payload.Contains('Details') -and
+    Assert-A6 ($payload.version -eq '0.1.0-rc.1' -and -not $payload.Contains('Details') -and
         -not (($payload | ConvertTo-Json -Depth 10) -match 'SystemFreeBytes|vlc|SessionId')) 'wizard metrics and package history stay local'
     $wrongOwner = $false
     try { Read-YtfWizard $active $platform ($owner + '1') $rev } catch { $wrongOwner = $true }

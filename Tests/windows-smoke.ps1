@@ -12,7 +12,7 @@ $platform.Version
 & (Join-Path $root 'Bootstrap.ps1') -SelfTest
 $setup = Join-Path $root 'YehorSetup.ps1'
 $plan = @(& $setup -Mode Plan -Preset Standard)
-if ($plan.Count -ne 40) { throw 'Unexpected Alpha 6 plan size.' }
+if ($plan.Count -ne 40) { throw 'Unexpected RC1 plan size.' }
 if (@($plan | Where-Object Suggested).Count) { throw 'Standard should preserve system settings by default.' }
 $plan | ForEach-Object { "$($_.Rule.Id): $($_.Status)" }
 if ($Extended) {

@@ -72,7 +72,7 @@ if ($Mode -eq 'CheckUpdate') {
     try {
         [Net.ServicePointManager]::SecurityProtocol = $previousTls -bor [Net.SecurityProtocolType]::Tls12
         $info = Invoke-RestMethod -Uri "$gateway/version" -TimeoutSec 15 -MaximumRedirection 0
-        if ($info.revision -notmatch '^[a-f0-9]{40}$' -or $info.version -notmatch '^\d+\.\d+\.\d+-alpha\.\d+$') {
+        if ($info.revision -notmatch '^[a-f0-9]{40}$' -or $info.version -notmatch '^\d+\.\d+\.\d+-(alpha|rc)\.\d+$') {
             throw 'Шлюз не предоставил информацию о версии в ожидаемом формате.'
         }
         [pscustomobject]@{

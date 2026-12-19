@@ -15,11 +15,12 @@ function Read-YtfAppCatalog([string]$Path) {
     $apps = @(Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json)
     $seen = @{}
     foreach ($app in $apps) {
-        if ($app.id -notmatch '^[a-z0-9-]+$' -or $seen.ContainsKey($app.id) -or $app.kind -notin 'zip','msi' -or
+        if ($app.id -notmatch '^[a-z0-9-]+$' -or $seen.ContainsKey($app.id) -or $app.kind -notin 'zip','msi','exe' -or
             -not $app.family -or -not $app.category -or -not $app.version -or -not $app.license -or
             -not $app.requirements -or -not (Test-YtfAppUri $app.source)) { throw 'invalid-application' }
         $seen[$app.id] = $true
         if ($app.kind -eq 'msi' -and $app.msi -notin '7zip','default') { throw 'invalid-msi-method' }
+        if ($app.kind -eq 'exe' -and $app.installer -ne '7zip') { throw 'invalid-exe-method' }
         foreach ($arch in 'x86','x64') {
             $asset = $app.variants.$arch
             if (-not (Test-YtfAppUri $asset.url) -or $asset.sha256 -notmatch '^[a-f0-9]{64}$' -or
@@ -72,37 +73,66 @@ function Find-YtfApplication($App, [string]$LibraryRoot, [string]$Architecture) 
     }
 }
 
+function Find-YtfAlternativeApplication($App) {
+    $options = switch ($App.id) {
+        firefox-esr {
+            @{ Path = 'Microsoft/Edge/Application/msedge.exe'; Name = 'Microsoft Edge' }
+            @{ Path = 'Google/Chrome/Application/chrome.exe'; Name = 'Google Chrome' }
+        }
+        libreoffice {
+            @{ Path = 'Microsoft Office/root/Office16/WINWORD.EXE'; Name = 'Microsoft Office' }
+            @{ Path = 'ONLYOFFICE/DesktopEditors/DesktopEditors.exe'; Name = 'ONLYOFFICE' }
+        }
+    }
+    foreach ($base in @($env:ProgramW6432, $env:ProgramFiles, [Environment]::GetEnvironmentVariable('ProgramFiles(x86)'), $env:LOCALAPPDATA)) {
+        if (-not $base) { continue }
+        foreach ($option in $options) {
+            if (Find-YtfAppExecutable $base $option.Path) { return $option.Name }
+        }
+    }
+}
+
 function Get-YtfApplicationPlan($Catalog, [string]$LibraryRoot, $Platform, [string]$Preset, [string]$Purpose) {
     foreach ($app in $Catalog) {
         $asset = $app.variants.($Platform.Architecture)
         $path = if ($asset) { Find-YtfApplication $app $LibraryRoot $Platform.Architecture }
         $status = if (-not $asset -or -not $Platform.Supported -or $Platform.Build -lt $app.minBuild) { 'unsupported' }
             elseif ($path) { 'installed' }
-            elseif ($app.kind -eq 'msi' -and -not $Platform.IsAdmin) { 'requires-admin' }
+            elseif ($app.kind -in 'msi','exe' -and -not $Platform.IsAdmin) { 'requires-admin' }
             else { 'ready' }
         $matchesPurpose = $Purpose -in $app.purposes -or 'Any' -in $app.purposes
-        $recommended = $status -eq 'ready' -and $matchesPurpose -and ($Preset -ne 'Legacy' -or $app.legacy)
-        [pscustomobject]@{ App = $app; Status = $status; Path = $path; Asset = $asset; Recommended = $recommended }
+        $alternative = if ($status -eq 'ready') { Find-YtfAlternativeApplication $app }
+        $recommended = $status -eq 'ready' -and $matchesPurpose -and -not $alternative -and ($Preset -ne 'Legacy' -or $app.legacy)
+        [pscustomobject]@{
+            App = $app; Status = $status; Path = $path; Asset = $asset; Recommended = $recommended
+            ExistingAlternative = $alternative
+            DefaultSelection = ($recommended -and $app.id -in '7zip','firefox-esr','libreoffice','sumatra','vlc')
+        }
     }
 }
 
-function Get-YtfPackage([uri]$Uri, [string]$Path, [long]$Bytes) {
+function Receive-YtfPackage([uri]$Uri, [string]$Path, [long]$Bytes) {
     Add-Type -AssemblyName System.Net.Http
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $client = [Net.Http.HttpClient]::new($handler)
-    $client.DefaultRequestHeaders.UserAgent.ParseAdd('YehorToolsForWin/0.1.0-alpha.6')
-    $timer = [Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes(8))
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('YehorToolsForWin/0.1.0-rc.1')
+    $maxMinutes = [Math]::Min(120, [Math]::Max(10, [Math]::Ceiling($Bytes / 64KB / 60) + 3))
+    $timer = [Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes($maxMinutes))
+    $idle = [Threading.CancellationTokenSource]::CreateLinkedTokenSource($timer.Token)
+    $client.Timeout = [Threading.Timeout]::InfiniteTimeSpan
     try {
         for ($redirect = 0; $redirect -le 5; $redirect++) {
             if (-not (Test-YtfAppUri $Uri)) { throw 'unsafe-redirect' }
-            $response = $client.GetAsync($Uri, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $timer.Token).GetAwaiter().GetResult()
+            $idle.CancelAfter([TimeSpan]::FromSeconds(60))
+            $response = $client.GetAsync($Uri, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $idle.Token).GetAwaiter().GetResult()
             try {
                 $code = [int]$response.StatusCode
                 if ($code -in 301,302,303,307,308 -and $response.Headers.Location -and $redirect -lt 5) {
                     $Uri = [uri]::new($Uri, $response.Headers.Location)
                     continue
                 }
+                if ($code -in 408,429,500,502,503,504) { throw 'transient-download-response' }
                 if ($code -ne 200 -or ($null -ne $response.Content.Headers.ContentLength -and $response.Content.Headers.ContentLength -ne $Bytes)) {
                     throw 'unexpected-download-response'
                 }
@@ -111,7 +141,10 @@ function Get-YtfPackage([uri]$Uri, [string]$Path, [long]$Bytes) {
                 try {
                     $buffer = [byte[]]::new(65536)
                     $total = 0L
-                    while (($count = $inputStream.ReadAsync($buffer, 0, $buffer.Length, $timer.Token).GetAwaiter().GetResult()) -gt 0) {
+                    while ($true) {
+                        $idle.CancelAfter([TimeSpan]::FromSeconds(60))
+                        $count = $inputStream.ReadAsync($buffer, 0, $buffer.Length, $idle.Token).GetAwaiter().GetResult()
+                        if ($count -eq 0) { break }
                         $total += $count
                         if ($total -gt $Bytes) { throw 'download-limit' }
                         $outputStream.Write($buffer, 0, $count)
@@ -122,10 +155,56 @@ function Get-YtfPackage([uri]$Uri, [string]$Path, [long]$Bytes) {
             } finally { $response.Dispose() }
         }
         throw 'redirect-limit'
-    } finally { $client.Dispose(); $timer.Dispose() }
+    } finally { $client.Dispose(); $idle.Dispose(); $timer.Dispose() }
 }
 
-function Expand-YtfPackage([string]$Path, [string]$Staging) {
+function Get-YtfPackage([uri]$Uri, [string]$Path, [long]$Bytes) {
+    if (-not (Test-YtfAppUri $Uri)) { throw 'unsafe-redirect' }
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try { Receive-YtfPackage $Uri $Path $Bytes; return }
+        catch {
+            $networkFailure = $_.Exception -is [Net.Http.HttpRequestException] -or
+                $_.Exception.InnerException -is [Net.Http.HttpRequestException] -or
+                $_.Exception.InnerException -is [OperationCanceledException] -or
+                $_.Exception.InnerException -is [IO.IOException] -or
+                $_.Exception.Message -in 'transient-download-response','incomplete-download'
+            if ($attempt -eq 3 -or -not $networkFailure) { throw }
+            if ([IO.File]::Exists($Path)) { [IO.File]::Delete($Path) }
+            Start-Sleep -Seconds ($attempt * 2)
+        }
+    }
+}
+
+function Get-YtfInstallerCommand($App, [string]$Package, [string]$Folder) {
+    if (($Package + $Folder) -match '["\x00-\x1f]') { throw 'unsafe-installer-path' }
+    switch ($App.kind) {
+        exe {
+            if ($App.installer -ne '7zip') { throw 'unknown-exe-method' }
+            [pscustomobject]@{ File = $Package; Arguments = ('/S /D="' + $Folder + '"') }
+        }
+        msi {
+            $arguments = '/i "' + $Package + '" /passive /norestart'
+            if ($App.msi -eq '7zip') { $arguments += ' INSTALLDIR="' + $Folder + '"' }
+            [pscustomobject]@{ File = (Join-Path $env:SystemRoot 'System32/msiexec.exe'); Arguments = $arguments }
+        }
+        default { throw 'unknown-installer' }
+    }
+}
+
+function Test-YtfAppSignature($App, [string]$Path) {
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -eq 'NotSigned') { return (-not $App.publisher) }
+    if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate) { return $false }
+    return (-not $App.publisher -or $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -ceq $App.publisher)
+}
+
+function Get-YtfLibraryDisk([string]$Path) {
+    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Path))
+    if ($drive.DriveType -ne 'Fixed' -or -not $drive.IsReady) { throw 'library-drive-unavailable' }
+    return $drive
+}
+
+function Expand-YtfPackage([string]$Path, [string]$Staging, [long]$FreeBytes = [long]::MaxValue) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $archive = [IO.Compression.ZipFile]::OpenRead($Path)
     try {
@@ -141,6 +220,7 @@ function Expand-YtfPackage([string]$Path, [string]$Staging) {
             $total += $entry.Length
             if ($total -gt 2GB) { throw 'archive-size-limit' }
         }
+        if ($total -gt $FreeBytes) { throw 'package-insufficient-space' }
         [IO.Compression.ZipFile]::ExtractToDirectory($Path, $Staging)
     } finally { $archive.Dispose() }
 }
@@ -149,47 +229,75 @@ function New-YtfAppResult($App, [string]$Status, [string]$Code) {
     [pscustomobject]@{ Id = $App.id; Status = $Status; Code = $Code }
 }
 
-function Install-YtfApplication($App, [string]$LibraryRoot, $Platform) {
+function Install-YtfApplication($App, [string]$LibraryRoot, $Platform, [scriptblock]$BeforeInstall) {
     $asset = $App.variants.($Platform.Architecture)
     if (-not $Platform.Supported -or -not $asset -or $Platform.Build -lt $App.minBuild) { return (New-YtfAppResult $App 'skipped' 'unsupported') }
     if (Find-YtfApplication $App $LibraryRoot $Platform.Architecture) { return (New-YtfAppResult $App 'skipped' 'already-present') }
-    if ($App.kind -eq 'msi' -and -not $Platform.IsAdmin) { return (New-YtfAppResult $App 'skipped' 'requires-admin') }
+    if ($App.kind -in 'msi','exe' -and -not $Platform.IsAdmin) { return (New-YtfAppResult $App 'skipped' 'requires-admin') }
     $folder = Join-Path $LibraryRoot $App.id
     $lock = $null
     $work = $null
+    $package = $null
     $verified = $null
     $stage = 'prepare'
     try {
-        [void][IO.Directory]::CreateDirectory($LibraryRoot)
-        if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and -not (Test-YtfDirectoryChain $LibraryRoot)) {
-            throw 'unsafe-library-location'
+        $nativeWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+        if ($nativeWindows) {
+            $disk = Get-YtfLibraryDisk $LibraryRoot
+            if ($disk.AvailableFreeSpace -lt ([long]$asset.bytes + 32MB)) { return (New-YtfAppResult $App 'error' 'insufficient-space') }
+            if ($App.systemMiB -and (Get-YtfLibraryDisk $env:SystemRoot).AvailableFreeSpace -lt ([long]$App.systemMiB * 1MB)) {
+                return (New-YtfAppResult $App 'error' 'insufficient-system-space')
+            }
+            $parent = $LibraryRoot
+            while (-not [IO.Directory]::Exists($parent)) { $parent = Split-Path -Parent $parent }
+            if (-not (Test-YtfDirectoryChain $parent)) { throw 'unsafe-library-location' }
         }
+        [void][IO.Directory]::CreateDirectory($LibraryRoot)
+        if ($nativeWindows -and -not (Test-YtfDirectoryChain $LibraryRoot)) { throw 'unsafe-library-location' }
         $lock = [IO.File]::Open((Join-Path $LibraryRoot ('.' + $App.id + '.lock')), 'OpenOrCreate', 'ReadWrite', 'None')
         if (Find-YtfApplication $App $LibraryRoot $Platform.Architecture) { return (New-YtfAppResult $App 'skipped' 'already-present') }
         if (Test-Path -LiteralPath $folder) { return (New-YtfAppResult $App 'skipped' 'folder-exists') }
-        $work = Join-Path $LibraryRoot ('.ytf-' + [guid]::NewGuid().ToString('N'))
-        [void][IO.Directory]::CreateDirectory($work)
-        $package = Join-Path $work ('package.' + $App.kind)
+        $downloadPath = Join-Path $LibraryRoot ('.ytf-download-' + $App.id + '.' + $App.kind)
+        $previous = Get-Item -LiteralPath $downloadPath -Force -ErrorAction SilentlyContinue
+        if ($previous -and ($previous.PSIsContainer -or ($previous.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw 'unsafe-download-cache'
+        }
+        $package = $downloadPath
         $stage = 'download'
-        Write-Host "Загрузка $($App.name), $([Math]::Round($asset.bytes / 1MB, 1)) МиБ..."
-        Get-YtfPackage $asset.url $package $asset.bytes
+        if ($previous -and ($previous.Length -ne [long]$asset.bytes -or
+            (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ine $asset.sha256)) {
+            [IO.File]::Delete($package)
+            $previous = $null
+        }
+        if (-not $previous) {
+            Write-Host "Загрузка $($App.name), $([Math]::Round($asset.bytes / 1MB, 1)) МиБ..."
+            Get-YtfPackage $asset.url $package $asset.bytes
+        }
         $stage = 'hash'
         $verified = [IO.File]::Open($package, 'Open', 'Read', 'Read')
         if ((Get-FileHash -InputStream $verified -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'package-hash-mismatch' }
+        if ($nativeWindows -and $App.kind -in 'msi','exe') {
+            $stage = 'signature'
+            if (-not (Test-YtfAppSignature $App $package)) { return (New-YtfAppResult $App 'error' 'signature-untrusted') }
+        }
+        if ($BeforeInstall) { & $BeforeInstall }
         $stage = 'install'
         $code = 'verified-path'
         if ($App.kind -eq 'zip') {
+            $work = Join-Path $LibraryRoot ('.ytf-' + [guid]::NewGuid().ToString('N'))
+            [void][IO.Directory]::CreateDirectory($work)
             $staging = Join-Path $work 'unpacked'
-            Expand-YtfPackage $package $staging
+            if ($nativeWindows) { Expand-YtfPackage $package $staging ([Math]::Max(0, $disk.AvailableFreeSpace - 16MB)) }
+            else { Expand-YtfPackage $package $staging }
             if (-not (Find-YtfAppExecutable $staging $asset.exe -Wildcard:($App.id -eq 'sumatra'))) { throw 'unexpected-archive-layout' }
             [IO.Directory]::Move($staging, $folder)
         } else {
-            if ($package -match '["\x00-\x1f]') { throw 'unsafe-msi-path' }
-            $arguments = '/i "' + $package + '" /passive /norestart'
-            if ($App.msi -eq '7zip') { $arguments += ' INSTALLDIR="' + $folder + '"' }
-            $process = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32/msiexec.exe') -ArgumentList $arguments -Wait -PassThru
-            if ($process.ExitCode -notin 0,3010) { return (New-YtfAppResult $App 'error' ('msi-' + $process.ExitCode)) }
-            if ($process.ExitCode -eq 3010) { $code = 'restart-required' }
+            $installer = Get-YtfInstallerCommand $App $package $folder
+            $process = Start-Process -FilePath $installer.File -ArgumentList $installer.Arguments -Wait -PassThru
+            if ($process.ExitCode -in 1641,3010 -and $App.kind -eq 'msi') {
+                return (New-YtfAppResult $App 'ok' 'restart-required')
+            }
+            if ($process.ExitCode -ne 0) { return (New-YtfAppResult $App 'error' ($App.kind + '-' + $process.ExitCode)) }
         }
         $stage = 'verify'
         if (-not (Find-YtfApplication $App $LibraryRoot $Platform.Architecture)) { throw 'executable-not-found' }
@@ -199,6 +307,9 @@ function Install-YtfApplication($App, [string]$LibraryRoot, $Platform) {
         return (New-YtfAppResult $App 'error' ($stage + '-failed'))
     } finally {
         if ($verified) { $verified.Dispose() }
+        if ($package -and [IO.File]::Exists($package)) {
+            Remove-Item -LiteralPath $package -Force -ErrorAction SilentlyContinue
+        }
         if ($work) { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
         if ($lock) { $lock.Dispose() }
     }

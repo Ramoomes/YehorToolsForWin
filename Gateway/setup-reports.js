@@ -18,11 +18,11 @@ const appIds = new Set(["7zip", "sumatra", "notepadpp", "core", "firefox-esr", "
 const appActions = new Set(["install", "launch", "session"]);
 const appStatuses = new Set(["ok", "skipped", "error"]);
 const appCodes = new Set([
-  "already-present", "folder-exists", "verified-path", "download-failed", "hash-failed", "install-failed", "verify-failed",
+  "already-present", "folder-exists", "verified-path", "signature-untrusted", "signature-failed", "insufficient-space", "insufficient-system-space", "download-failed", "hash-failed", "install-failed", "verify-failed",
   "process-started", "launch-failed", "not-found", "unexpected", "unsupported", "requires-admin", "prepare-failed", "restart-required",
 ]);
 const releases = new Map([
-  ["0.1.0-alpha.3", alpha3Operations], ["0.1.0-alpha.4", alpha4Operations], ["0.1.0-alpha.5", alpha5Operations], ["0.1.0-alpha.6", alpha6Operations],
+  ["0.1.0-alpha.3", alpha3Operations], ["0.1.0-alpha.4", alpha4Operations], ["0.1.0-alpha.5", alpha5Operations], ["0.1.0-alpha.6", alpha6Operations], ["0.1.0-rc.1", alpha6Operations],
 ]);
 const statuses = {
   applied: new Set(["verified"]),
@@ -32,7 +32,7 @@ const statuses = {
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 function sanitizeCatalogReport(report, revision) {
-  if (!report || report.kind !== "catalog" || report.consent !== true || report.version !== "0.1.0-alpha.6" ||
+  if (!report || report.kind !== "catalog" || report.consent !== true || !["0.1.0-alpha.6", "0.1.0-rc.1"].includes(report.version) ||
       typeof report.id !== "string" || !uuid.test(report.id) || typeof revision !== "string" ||
       !/^[a-f0-9]{40}$/.test(revision) || report.revision !== revision || !["x64", "x86"].includes(report.arch) ||
       !Number.isInteger(report.build) || report.build < 10240 || report.build >= 22000 ||
@@ -41,7 +41,7 @@ function sanitizeCatalogReport(report, revision) {
   }
   const entries = report.operations.map(operation => {
     if (!operation || !appIds.has(operation.app) || !appActions.has(operation.action) || !appStatuses.has(operation.status) ||
-        !(appCodes.has(operation.code) || (typeof operation.code === "string" && /^msi--?\d{1,10}$/.test(operation.code)))) {
+        !(appCodes.has(operation.code) || (typeof operation.code === "string" && /^(?:msi|exe)--?\d{1,10}$/.test(operation.code)))) {
       throw new Error("invalid-catalog-operation");
     }
     return { app: operation.app, action: operation.action, status: operation.status, code: operation.code };

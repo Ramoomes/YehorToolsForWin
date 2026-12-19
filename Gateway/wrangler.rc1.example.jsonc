@@ -1,0 +1,29 @@
+{
+  "name": "yehortools-gateway-rc1",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-17",
+  "vars": {
+    "RELEASE_VERSION": "0.1.0-rc.1",
+    "RELEASE_REF": "SET_TESTED_RC1_COMMIT_SHA",
+    "ALPHA6_RELEASE_REF": "6df0ece1cf688ddcd552187f1569e3b03a560c82",
+    "RC_DELIVERY_ENABLED": "0",
+    "ALPHA5_RELEASE_REF": "9805992b3d936e7660fce14f0d074b7b1ce7fb2d",
+    "ALPHA4_RELEASE_REF": "c64a19d3b98fe29fea46f504b47552270e4ae5bd",
+    "ALPHA3_RELEASE_REF": "d6adec1b3675c6598d79b031199cab500db3de24",
+    "LEGACY_RELEASE_REF": "SET_TESTED_ALPHA2_COMMIT_SHA",
+    "SETUP_REPORTS_ENABLED": "0",
+    "SETUP_EXPORT_ENABLED": "0"
+  },
+  "d1_databases": [{
+    "binding": "SETUP_DB",
+    "database_name": "yehortools-setup-rc1",
+    "database_id": "SET_YOUR_TEST_D1_ID",
+    "migrations_dir": "migrations"
+  }],
+  "ratelimits": [{
+    "name": "REPORT_LIMITER",
+    "namespace_id": "721907",
+    "simple": { "limit": 5, "period": 60 }
+  }],
+  "triggers": { "crons": ["*/15 * * * *"] }
+}

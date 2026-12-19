@@ -20,6 +20,8 @@ function Get-YtfVolumePlan([char]$DriveLetter) {
     $action = Resolve-YtfVolumeAction $volume $disk $errors
     [pscustomobject]@{
         Drive = $DriveLetter
+        VolumeId = [string]$volume.UniqueId
+        DiskId = [string]$disk.UniqueId
         ReadOnlyAnalysisAllowed = ($volume.DriveType -in @('Fixed',3) -and $volume.FileSystem -eq 'NTFS' -and
             $volume.HealthStatus -eq 'Healthy' -and $disk.HealthStatus -eq 'Healthy' -and -not $errors -and $disk.MediaType -in @('SSD','HDD') -and
             -not ($disk.MediaType -eq 'HDD' -and $disk.BusType -eq 'NVMe'))
@@ -34,8 +36,15 @@ function Get-YtfVolumePlan([char]$DriveLetter) {
     }
 }
 
-function Invoke-YtfVolumeMaintenance([char]$DriveLetter, [switch]$Analyze) {
+function Invoke-YtfVolumeMaintenance([char]$DriveLetter, [switch]$Analyze, $ExpectedPlan) {
     $plan = Get-YtfVolumePlan $DriveLetter
+    if ($ExpectedPlan -and (-not $plan.VolumeId -or -not $plan.DiskId -or
+        $plan.VolumeId -cne $ExpectedPlan.VolumeId -or $plan.DiskId -cne $ExpectedPlan.DiskId -or
+        $plan.Action -cne $ExpectedPlan.Action)) { throw 'drive-changed-since-preview' }
+    if (-not $Analyze) {
+        $power = Get-YtfBatteryState
+        if ($power -eq 'Offline' -or ($ExpectedPlan.RequireAc -and $power -ne 'Online')) { throw 'connect-ac-power' }
+    }
     if ($Analyze) {
         if (-not $plan.ReadOnlyAnalysisAllowed) { throw 'drive-analysis-ineligible' }
         Optimize-Volume -DriveLetter $DriveLetter -Analyze -Verbose -ErrorAction Stop
@@ -74,4 +83,14 @@ function Move-YtfTempToRecycleBin([string]$Directory, [string]$Name) {
     [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($path, 'OnlyErrorDialogs', 'SendToRecycleBin', 'ThrowException')
     if (Test-Path -LiteralPath $path) { throw 'temp-file-still-present' }
     [pscustomobject]@{ Name = $Name; Bytes = $file.Length; RecycleBinRequested = $true; Rollback = 'unavailable' }
+}
+
+function Test-YtfHddDefragRecommended($ExpectedPlan) {
+    if ($ExpectedPlan.Action -ne 'Defrag' -or -not $ExpectedPlan.ReadOnlyAnalysisAllowed -or -not $ExpectedPlan.VolumeId) { return $false }
+    $letter = [string]$ExpectedPlan.Drive
+    if ($letter -notmatch '^[A-Za-z]$') { return $false }
+    $volume = @(Get-CimInstance Win32_Volume -Filter "DriveLetter='$($letter):'" -OperationTimeoutSec 8 -ErrorAction Stop)
+    if ($volume.Count -ne 1 -or $volume[0].DeviceID -ine $ExpectedPlan.VolumeId) { return $false }
+    $analysis = Invoke-CimMethod -InputObject $volume[0] -MethodName DefragAnalysis -OperationTimeoutSec 60 -ErrorAction Stop
+    return ($null -ne $analysis.ReturnValue -and $analysis.ReturnValue -eq 0 -and $analysis.DefragRecommended -eq $true)
 }

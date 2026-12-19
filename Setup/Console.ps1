@@ -93,11 +93,11 @@ function Show-YtfPlan($Plan) {
     }
 }
 
-function Select-YtfPlan($Plan, [switch]$AllowCancel) {
+function Select-YtfPlan($Plan, [switch]$AllowCancel, [switch]$UseRecommendations) {
     $rows = @($Plan | Where-Object { $_.Status -eq 'ready' -and $_.Relevant })
     if (-not $rows.Count) { Show-YtfPlan $Plan; return }
     $selected = @{}
-    for ($i = 0; $i -lt $rows.Count; $i++) { $selected[$i] = [bool]$rows[$i].Suggested }
+    for ($i = 0; $i -lt $rows.Count; $i++) { $selected[$i] = [bool]($rows[$i].Suggested -or ($UseRecommendations -and $rows[$i].Recommended)) }
     $categories = @('Все', 'Рекомендованные', 'Выбранные') + @($rows | ForEach-Object { $_.Rule.Category } | Select-Object -Unique)
     $filter = 0
     $position = 0
@@ -149,9 +149,10 @@ function Select-YtfPlan($Plan, [switch]$AllowCancel) {
         }
     } catch {
         for ($i = 0; $i -lt $rows.Count; $i++) { Write-Host "$($i + 1). $($rows[$i].Rule.Category) | $($rows[$i].Rule.Name)" }
-        $answer = Read-Host 'Номера через запятую, Enter без настроек, X для отмены'
+        $defaults = @(for ($i = 0; $i -lt $rows.Count; $i++) { if ($selected[$i]) { [string]($i + 1) } })
+        $answer = Read-Host "Номера через запятую. Enter оставляет [$($defaults -join ', ')], 0 без настроек, X для отмены"
         if ($AllowCancel -and $answer -eq 'X') { return 'cancelled' }
-        $numbers = $answer -split '\s*,\s*'
+        $numbers = if ($answer) { $answer -split '\s*,\s*' } elseif ($UseRecommendations) { $defaults }
         for ($i = 0; $i -lt $rows.Count; $i++) { if ([string]($i + 1) -in $numbers) { $rows[$i] } }
     }
 }
@@ -168,6 +169,11 @@ function Show-YtfRun($Report) {
         Write-Host "$($operation.Id): $status [$($operation.Code)]"
     }
     if ($Report.Details) {
+        if ($Report.Details.Outcome -eq 'cancelled') { Write-Host 'Оставшиеся действия отменены.' }
+        if ($Report.Details.Maintenance) {
+            $maintenance = $Report.Details.Maintenance
+            Write-Host "Обслуживание: $($maintenance.Drive) $($maintenance.Action) | $($maintenance.Status) [$($maintenance.Code)]"
+        }
         foreach ($app in $Report.Details.Applications) { Write-Host "$($app.Id): $($app.Status) [$($app.Code)]" }
     }
     if ($Report.Metrics) {
