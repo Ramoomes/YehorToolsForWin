@@ -25,11 +25,11 @@
 }
 
 function ConvertTo-YtfReportEnvelope($Report) {
+    $ids = @((Get-YtfRules).Id)
     if ($null -eq $Report -or $Report.Id -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
         $Report.Revision -notmatch '^[a-f0-9]{40}$' -or $Report.Revision -eq ('0' * 40) -or
         $Report.Platform.Architecture -notin @('x86', 'x64') -or $Report.Platform.Build -ne 19045 -or
-        $Report.Operations.Count -lt 1 -or $Report.Operations.Count -gt 4) { throw 'Неподдерживаемый формат отчёта.' }
-    $ids = @((Get-YtfRules).Id)
+        $Report.Operations.Count -lt 1 -or $Report.Operations.Count -gt $ids.Count) { throw 'Неподдерживаемый формат отчёта.' }
     $codes = @{
         applied = @('verified')
         skipped = @('ineligible', 'read-failed', 'changed-since-preview', 'already-set')
@@ -48,7 +48,7 @@ function ConvertTo-YtfReportEnvelope($Report) {
         consent = $true
         id = $Report.Id
         revision = $Report.Revision
-        version = '0.1.0-alpha.3'
+        version = '0.1.0-alpha.4'
         arch = $Report.Platform.Architecture
         build = [int]$Report.Platform.Build
         operations = $ops

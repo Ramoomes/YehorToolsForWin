@@ -11,7 +11,7 @@ foreach ($entry in $manifest.Files.PSObject.Properties) {
 $mock = @{ Bundle = [pscustomobject]@{ revision = $rev; version = $manifest.Version; files = [pscustomobject]$fakeFiles }; Requests = 0 }
 $mockRequest = {
     param($Uri, $TimeoutSec, $MaximumRedirection)
-    if ($Uri -notlike 'https://*/bundle-alpha3' -or $MaximumRedirection -ne 0 -or $TimeoutSec -le 0) { throw 'invalid-HTTP-request' }
+    if ($Uri -notlike 'https://*/bundle-alpha4' -or $MaximumRedirection -ne 0 -or $TimeoutSec -le 0) { throw 'invalid-HTTP-request' }
     $mock.Requests++
     return $mock.Bundle
 }.GetNewClosure()

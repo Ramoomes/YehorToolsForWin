@@ -19,7 +19,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-foreach ($module in @('Platform', 'Engine', 'Catalog', 'Diagnostics', 'Console', 'Reports')) {
+foreach ($module in @('Platform', 'Adapters', 'Engine', 'Catalog', 'Diagnostics', 'Console', 'Reports')) {
     . (Join-Path $PSScriptRoot "Setup/$module.ps1")
 }
 $gateway = 'https://yehortools-gateway.ordo-bot.workers.dev'
@@ -72,7 +72,7 @@ $platform = Get-YtfPlatform
 if (-not $platform.Supported) { throw "Целевая система Windows 10 x86/x64. Обнаружено: $($platform.Family) $($platform.Architecture)." }
 if (-not $StateRoot) { $StateRoot = Join-Path $env:LOCALAPPDATA 'YehorToolsForWin/Setup' }
 $state = [IO.Path]::GetFullPath($StateRoot)
-$adapter = New-YtfRegistryAdapter
+$adapter = New-YtfAdapter
 if ($Mode -eq 'Restore') {
     Invoke-YtfRestore $platform $state (Get-YtfOwner) $adapter
     return

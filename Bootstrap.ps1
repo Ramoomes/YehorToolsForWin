@@ -13,10 +13,10 @@ $manifestPath = Join-Path $PSScriptRoot 'Catalog/release-files.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
 $files = @(
     'Launcher.ps1', 'Catalog/apps.json', 'YehorSetup.ps1', 'Restore-YehorSetup.ps1',
-    'Setup/Platform.ps1', 'Setup/Engine.ps1', 'Setup/Catalog.ps1', 'Setup/Diagnostics.ps1',
+    'Setup/Platform.ps1', 'Setup/Adapters.ps1', 'Setup/Engine.ps1', 'Setup/Catalog.ps1', 'Setup/Diagnostics.ps1',
     'Setup/Console.ps1', 'Setup/Reports.ps1'
 )
-if ($manifest.Version -ne '0.1.0-alpha.3' -or @($manifest.Files.PSObject.Properties).Count -ne $files.Count) {
+if ($manifest.Version -ne '0.1.0-alpha.4' -or @($manifest.Files.PSObject.Properties).Count -ne $files.Count) {
     throw 'invalid-release-manifest'
 }
 foreach ($path in $files) {
@@ -61,7 +61,7 @@ $staging = $null
 try {
     [Net.ServicePointManager]::SecurityProtocol = $previousTls -bor [Net.SecurityProtocolType]::Tls12
     Write-Host "Загрузка YehorToolsForWin $ExpectedRevision..."
-    $bundle = Invoke-RestMethod -Uri "$gateway/bundle-alpha3" -TimeoutSec 30 -MaximumRedirection 0
+    $bundle = Invoke-RestMethod -Uri "$gateway/bundle-alpha4" -TimeoutSec 30 -MaximumRedirection 0
     if ($bundle.revision -cne $ExpectedRevision -or $bundle.version -cne $manifest.Version) { throw 'unexpected-release-revision' }
     $null = [IO.Directory]::CreateDirectory($base)
     $staging = Join-Path $base ('.staging-' + [guid]::NewGuid().ToString('N'))

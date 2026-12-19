@@ -1,4 +1,8 @@
-const operations = new Set(["transparency", "window-animation", "taskbar-animation", "game-background-recording"]);
+const alpha3Operations = new Set(["transparency", "window-animation", "taskbar-animation", "game-background-recording"]);
+const alpha4Operations = new Set([
+  ...alpha3Operations, "edge-startup-boost", "edge-background", "chrome-background",
+  "delivery-no-peers", "startup-steam", "startup-spotify", "power-balanced", "power-saver-battery",
+]);
 const statuses = {
   applied: new Set(["verified"]),
   skipped: new Set(["ineligible", "read-failed", "changed-since-preview", "already-set"]),
@@ -7,8 +11,10 @@ const statuses = {
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 export function sanitizeSetupReport(report, revision) {
+  const operations = report?.version === "0.1.0-alpha.4" ? alpha4Operations : alpha3Operations;
   if (!report || report.consent !== true || typeof report.id !== "string" || !uuid.test(report.id) ||
-      report.revision !== revision || report.version !== "0.1.0-alpha.3" ||
+      typeof revision !== "string" || !/^[a-f0-9]{40}$/.test(revision) || report.revision !== revision ||
+      !["0.1.0-alpha.3", "0.1.0-alpha.4"].includes(report.version) ||
       !["x64", "x86"].includes(report.arch) || report.build !== 19045 ||
       !Array.isArray(report.operations) || report.operations.length < 1 || report.operations.length > operations.size) {
     throw new Error("invalid-setup-report");
@@ -27,7 +33,7 @@ export function sanitizeSetupReport(report, revision) {
   };
 }
 
-export async function receiveSetupReport(request, env, { limited, readSmall, json }) {
+export async function receiveSetupReport(request, env, { limited, readSmall, json, revisions }) {
   if (env.SETUP_REPORTS_ENABLED !== "1" || !env.SETUP_DB || !env.REPORT_LIMITER) {
     return json({ error: "setup-reporting-disabled" }, 503);
   }
@@ -38,7 +44,9 @@ export async function receiveSetupReport(request, env, { limited, readSmall, jso
 
   let report;
   try {
-    report = sanitizeSetupReport(await readSmall(request), env.RELEASE_REF);
+    const input = await readSmall(request);
+    const revision = Object.hasOwn(revisions, input?.version) ? revisions[input.version] : null;
+    report = sanitizeSetupReport(input, revision);
   } catch {
     return json({ error: "invalid-setup-report" }, 400);
   }

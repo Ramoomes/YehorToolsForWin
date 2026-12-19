@@ -6,7 +6,7 @@ param(
     [string]$StateRoot
 )
 $ErrorActionPreference = 'Stop'
-$version = '0.1.0-alpha.3'
+$version = '0.1.0-alpha.4'
 $gateway = 'https://yehortools-gateway.ordo-bot.workers.dev'
 $catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Catalog\apps.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $catalog = @($catalog)

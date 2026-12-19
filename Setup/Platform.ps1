@@ -65,34 +65,3 @@ function Test-YtfGameDvrPolicy {
     }
     return $false
 }
-
-function New-YtfRegistryAdapter {
-    @{
-        Read = {
-            param($Rule)
-            $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Rule.Key)
-            if (-not $key) { return [pscustomobject]@{ KeyExists = $false; Exists = $false; Kind = $null; Value = $null } }
-            try {
-                $exists = $Rule.ValueName -in $key.GetValueNames()
-                $kind = if ($exists) { [string]$key.GetValueKind($Rule.ValueName) }
-                $value = if ($exists) { $key.GetValue($Rule.ValueName, $null, 'DoNotExpandEnvironmentNames') }
-                $managed = $Rule.Id -eq 'game-background-recording' -and (Test-YtfGameDvrPolicy)
-                [pscustomobject]@{ KeyExists = $true; Exists = $exists; Kind = $kind; Value = $value; Managed = $managed }
-            } finally { $key.Dispose() }
-        }
-        Write = {
-            param($Rule, $Snapshot)
-            if (-not (Test-YtfSnapshot $Rule $Snapshot)) { throw 'invalid-snapshot' }
-            $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($Rule.Key, $true)
-            if (-not $key) { throw 'registry-key-missing' }
-            try {
-                if ($Snapshot.Exists) {
-                    $value = if ($Rule.Kind -eq 'DWord') { [int]$Snapshot.Value } else { [string]$Snapshot.Value }
-                    $key.SetValue($Rule.ValueName, $value, [Microsoft.Win32.RegistryValueKind]$Rule.Kind)
-                } else {
-                    $key.DeleteValue($Rule.ValueName, $false)
-                }
-            } finally { $key.Dispose() }
-        }
-    }
-}

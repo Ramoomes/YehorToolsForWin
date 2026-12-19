@@ -2,6 +2,12 @@
     if ($null -eq $Snapshot -or $Snapshot.Exists -isnot [bool]) { return $false }
     if (-not $Snapshot.Exists) { return ($null -eq $Snapshot.Kind -and $null -eq $Snapshot.Value) }
     if ($Snapshot.Kind -cne $Rule.Kind) { return $false }
+    if ($Rule.Kind -eq 'PowerScheme') {
+        return ($Snapshot.Value -is [string] -and $Snapshot.Value -in @($Rule.StartingValue, $Rule.Target))
+    }
+    if ($Rule.Kind -eq 'StartupCommand') {
+        return ($Snapshot.Value -is [string] -and [bool](Get-YtfStartupExecutable $Rule $Snapshot.Value))
+    }
     if ($Rule.Kind -eq 'String') { return ($Snapshot.Value -is [string] -and $Snapshot.Value -cmatch '^[01]$') }
     return (($Snapshot.Value -is [int] -or $Snapshot.Value -is [long]) -and $Snapshot.Value -in @(0, 1))
 }
@@ -53,6 +59,24 @@ function Exit-YtfLock($Lock) {
     }
 }
 
+function Enter-YtfMachineLock([string]$Owner) {
+    $name = 'YehorToolsForWin-Machine-' + ($Owner -split '/', 2)[0]
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $name = 'Global\' + $name }
+    $mutex = New-Object System.Threading.Mutex($false, $name)
+    try {
+        $acquired = $false
+        try { $acquired = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $acquired = $true }
+        if (-not $acquired) { throw 'Другая операция уже выполняет изменение для всего ПК.' }
+        return $mutex
+    } catch { $mutex.Dispose(); throw }
+}
+
+function Exit-YtfMachineLock($Mutex) {
+    if ($Mutex) {
+        try { $Mutex.ReleaseMutex() } finally { $Mutex.Dispose() }
+    }
+}
+
 function Read-YtfJournal([string]$State, [string]$Owner) {
     $path = Join-Path $State 'recovery.json'
     if (-not [IO.File]::Exists($path)) { return [pscustomobject]@{ Schema = 1; Owner = $Owner; Transactions = @() } }
@@ -63,14 +87,16 @@ function Read-YtfJournal([string]$State, [string]$Owner) {
     }
     $rules = @{}
     foreach ($rule in Get-YtfRules) { $rules[$rule.Id] = $rule }
+    $ids = @{}
     foreach ($transaction in $journal.Transactions) {
-        if ($transaction.Id -notmatch '^[0-9a-f]{32}$' -or $transaction.Entries -isnot [array]) { throw 'invalid-transaction' }
+        if ($transaction.Id -notmatch '^[0-9a-f]{32}$' -or $transaction.Entries -isnot [array] -or $ids.ContainsKey($transaction.Id)) { throw 'invalid-transaction' }
+        $ids[$transaction.Id] = $true
         $seen = @{}
         foreach ($entry in $transaction.Entries) {
             if ($entry.Id -isnot [string] -or -not $rules.ContainsKey($entry.Id) -or $seen.ContainsKey($entry.Id)) { throw 'invalid-rule' }
             $seen[$entry.Id] = $true
             $rule = $rules[$entry.Id]
-            $target = [pscustomobject]@{ Exists = $true; Kind = $rule.Kind; Value = $rule.Target }
+            $target = Get-YtfTarget $rule
             if ($entry.Status -notin @('pending', 'applied', 'restored') -or
                 -not (Test-YtfSnapshot $rule $entry.Before) -or -not (Test-YtfSnapshot $rule $entry.After) -or
                 -not (Test-YtfSameState $entry.After $target)) {
@@ -86,15 +112,20 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
     $rules = @{}
     foreach ($rule in Get-YtfRules) { $rules[$rule.Id] = $rule }
     $lock = Enter-YtfLock $State $Owner
+    $machineLock = $null
     try {
         $path = Join-Path $State 'recovery.json'
         $journal = Read-YtfJournal $State $Owner
         foreach ($old in $journal.Transactions) {
             if (@($old.Entries | Where-Object Status -eq 'pending').Count) { throw 'Сначала восстановите незавершённую операцию.' }
         }
-        $journal.Transactions = @($journal.Transactions | Where-Object {
-            @($_.Entries | Where-Object Status -ne 'restored').Count -gt 0
-        })
+        if ($journal.Transactions.Count -ge 512) {
+            $restored = @($journal.Transactions | Where-Object {
+                @($_.Entries | Where-Object Status -ne 'restored').Count -eq 0
+            })
+            $keep = @($restored | Select-Object -Last 32 | ForEach-Object Id)
+            $journal.Transactions = @($journal.Transactions | Where-Object { $_.Id -notin $restored.Id -or $_.Id -in $keep })
+        }
         if ($journal.Transactions.Count -ge 512) { throw 'Восстановите старые настройки перед созданием новой операции.' }
         $transaction = [pscustomobject]@{
             Id = [guid]::NewGuid().ToString('N')
@@ -103,22 +134,24 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
         }
         $journal.Transactions += $transaction
         $done = 0
+        $touched = @{}
         foreach ($item in $Selection) {
             $id = [string]$item.Rule.Id
             $rule = $rules[$id]
-            if (-not $rule -or -not (Test-YtfRulePlatform $rule $Platform) -or $item.Status -ne 'ready') {
+            if (-not $rule -or -not (Test-YtfRulePlatform $rule $Platform) -or $item.Status -ne 'ready' -or $touched.ContainsKey($rule.Resource)) {
                 [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'ineligible' }
                 continue
             }
+            if ($rule.Access -eq 'Administrator' -and -not $machineLock) { $machineLock = Enter-YtfMachineLock $Owner }
             $done++
             Write-Progress -Activity 'YehorSetup' -Status $rule.Name -PercentComplete ([int](100 * ($done - 1) / $Selection.Count))
-            try { $current = & $Adapter.Read $rule }
+            try { $current = & $Adapter.Read $rule $Adapter }
             catch {
                 [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'read-failed' }
                 continue
             }
-            $target = [pscustomobject]@{ Exists = $true; Kind = $rule.Kind; Value = $rule.Target }
-            if (-not $current.KeyExists -or $current.Managed -or -not (Test-YtfSnapshot $rule $current) -or -not (Test-YtfSameState $current $item.Current)) {
+            $target = Get-YtfTarget $rule
+            if ((Get-YtfCurrentStatus $rule $current $target) -ne 'ready' -or -not (Test-YtfSameState $current $item.Current)) {
                 [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'changed-since-preview' }
                 continue
             }
@@ -130,16 +163,17 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
             $transaction.Entries += $entry
             Save-YtfJson $path $journal
             try {
-                $rechecked = & $Adapter.Read $rule
-                if (-not $rechecked.KeyExists -or $rechecked.Managed -or -not (Test-YtfSameState $rechecked $current)) {
+                $rechecked = & $Adapter.Read $rule $Adapter
+                if ((Get-YtfCurrentStatus $rule $rechecked $target) -ne 'ready' -or -not (Test-YtfSameState $rechecked $current)) {
                     $entry.Status = 'restored'
                     Save-YtfJson $path $journal
                     [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'changed-since-preview' }
                     continue
                 }
-                & $Adapter.Write $rule $target
-                $actual = & $Adapter.Read $rule
+                & $Adapter.Write $rule $target $Adapter
+                $actual = & $Adapter.Read $rule $Adapter
                 if (-not $actual.KeyExists -or -not (Test-YtfSameState $actual $target)) { throw 'verify-failed' }
+                $touched[$rule.Resource] = $true
                 $entry.Status = 'applied'
                 Save-YtfJson $path $journal
                 [pscustomobject]@{ Id = $id; Status = 'applied'; Code = 'verified' }
@@ -151,22 +185,34 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
         }
     } finally {
         Write-Progress -Activity 'YehorSetup' -Completed
-        Exit-YtfLock $lock
+        try { Exit-YtfMachineLock $machineLock } finally { Exit-YtfLock $lock }
     }
 }
 
-function Invoke-YtfRestore($Platform, [string]$State, [string]$Owner, $Adapter) {
+function Invoke-YtfRestore($Platform, [string]$State, [string]$Owner, $Adapter, [string]$TransactionId, [string]$RuleId) {
     if (-not $Platform.Supported) { throw 'unsupported-platform' }
     $lock = Enter-YtfLock $State $Owner
+    $machineLock = $null
     try {
         $path = Join-Path $State 'recovery.json'
         $journal = Read-YtfJournal $State $Owner
         $rules = @{}
         foreach ($rule in Get-YtfRules) { $rules[$rule.Id] = $rule }
+        $newer = @{}
         for ($i = $journal.Transactions.Count - 1; $i -ge 0; $i--) {
             $transaction = $journal.Transactions[$i]
             $active = @($transaction.Entries | Where-Object Status -ne 'restored')
             if ($active.Count -eq 0) { continue }
+            if ($TransactionId -and $transaction.Id -cne $TransactionId) {
+                foreach ($entry in $active) { $newer[$rules[$entry.Id].Resource] = $true }
+                continue
+            }
+            if ($RuleId) { $active = @($active | Where-Object Id -eq $RuleId) }
+            if ($active.Count -eq 0) {
+                if ($TransactionId) { return }
+                foreach ($entry in $transaction.Entries | Where-Object Status -ne 'restored') { $newer[$rules[$entry.Id].Resource] = $true }
+                continue
+            }
             [array]::Reverse($active)
             foreach ($entry in $active) {
                 $rule = $rules[$entry.Id]
@@ -174,16 +220,25 @@ function Invoke-YtfRestore($Platform, [string]$State, [string]$Owner, $Adapter) 
                     [pscustomobject]@{ Id = $entry.Id; Status = 'blocked'; Code = 'unsupported' }
                     continue
                 }
+                if ($newer.ContainsKey($rule.Resource)) {
+                    [pscustomobject]@{ Id = $entry.Id; Status = 'blocked'; Code = 'newer-operation' }
+                    continue
+                }
                 try {
-                    $current = & $Adapter.Read $rule
+                    if ($rule.Access -eq 'Administrator' -and -not $machineLock) { $machineLock = Enter-YtfMachineLock $Owner }
+                    $current = & $Adapter.Read $rule $Adapter
+                    if ($current.Blocked) {
+                        [pscustomobject]@{ Id = $entry.Id; Status = 'blocked'; Code = $current.Blocked }
+                        continue
+                    }
                     if (-not $current.KeyExists -or
                         (-not (Test-YtfSameState $current $entry.Before) -and -not (Test-YtfSameState $current $entry.After))) {
                         [pscustomobject]@{ Id = $entry.Id; Status = 'blocked'; Code = 'external-change' }
                         continue
                     }
                     if (-not (Test-YtfSameState $current $entry.Before)) {
-                        & $Adapter.Write $rule $entry.Before
-                        $verified = & $Adapter.Read $rule
+                        & $Adapter.Write $rule $entry.Before $Adapter
+                        $verified = & $Adapter.Read $rule $Adapter
                         if (-not $verified.KeyExists -or -not (Test-YtfSameState $verified $entry.Before)) { throw 'restore-verify-failed' }
                     }
                     $entry.Status = 'restored'
@@ -195,5 +250,14 @@ function Invoke-YtfRestore($Platform, [string]$State, [string]$Owner, $Adapter) 
             }
             return
         }
-    } finally { Exit-YtfLock $lock }
+    } finally { try { Exit-YtfMachineLock $machineLock } finally { Exit-YtfLock $lock } }
+}
+
+function Get-YtfHistory([string]$State, [string]$Owner) {
+    $journal = Read-YtfJournal $State $Owner
+    foreach ($transaction in $journal.Transactions) {
+        foreach ($entry in $transaction.Entries) {
+            [pscustomobject]@{ Transaction = $transaction.Id; StartedUtc = $transaction.StartedUtc; Rule = $entry.Id; Status = $entry.Status }
+        }
+    }
 }

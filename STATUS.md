@@ -1,3 +1,4 @@
+<!-- Alpha 4 in progress from d6adec1. First checkpoint: shared recovery, eight additional opt-in actions, and an isolated Alpha 4 bundle. -->
 # Состояние проекта
 
 Дата: 2026-12-19. Alpha 3, ветка `dev/alpha-3`, кандидат для лабораторной приёмки. База Alpha 2: `a8a43e9`. Текущая контрольная точка — HEAD ветки, история коммитов хранит предыдущие проверки.
