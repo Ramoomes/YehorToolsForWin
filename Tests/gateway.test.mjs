@@ -52,3 +52,118 @@ test("fixed files, sanitized report and retry",async(t)=>{
   assert.equal(calls.filter(x=>x.method==="POST").length,1);
   assert.ok(calls.every(x=>x.url.startsWith("https://api.github.com/repos/Ramoomes/YehorToolsForWin/")));
 });
+
+const alpha3Ref = "c".repeat(40);
+const alpha3 = { ...env, RELEASE_REF: alpha3Ref, LEGACY_RELEASE_REF: ref, RELEASE_VERSION: "0.1.0-alpha.3" };
+const setupReport = {
+  id: report.id, version: "0.1.0-alpha.3", consent: true, revision: alpha3Ref, arch: "x86", build: 19045,
+  operations: [{ id: "transparency", status: "applied", code: "verified" }],
+};
+const postSetup = (value = setupReport, contentType = "application/json") =>
+  new Request("https://example.test/setup-report", {
+    method: "POST", headers: { "content-type": contentType }, body: JSON.stringify(value),
+  });
+
+test("Alpha 3 release is pinned separately from Alpha 2", async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    requests.push(new URL(url));
+    return Response.json({ type: "file", encoding: "base64", size: 3, content: "YWJj" });
+  });
+  assert.equal((await worker.fetch(get("/bundle-alpha3"), env)).status, 503);
+  const oldBundle = await (await worker.fetch(get("/bundle"), alpha3)).json();
+  assert.equal(oldBundle.revision, ref);
+  assert.equal(Object.keys(oldBundle.files).length, 2);
+  assert.ok(requests.every((url) => url.searchParams.get("ref") === ref));
+  requests.length = 0;
+  const newBundle = await (await worker.fetch(get("/bundle-alpha3?path=AGENTS.md"), alpha3)).json();
+  assert.equal(newBundle.revision, alpha3Ref);
+  assert.equal(Object.keys(newBundle.files).length, 10);
+  assert.ok(!newBundle.files["AGENTS.md"]);
+  assert.ok(newBundle.files["Setup/Engine.ps1"]);
+  assert.ok(requests.every((url) => url.searchParams.get("ref") === alpha3Ref));
+  assert.deepEqual(await (await worker.fetch(get("/version"), alpha3)).json(), { revision: alpha3Ref, version: "0.1.0-alpha.3" });
+  assert.equal((await worker.fetch(get("/bundle"), { ...alpha3, LEGACY_RELEASE_REF: undefined })).status, 503);
+});
+
+async function withDatabase(t) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readFileSync } = await import("node:fs");
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  sqlite.exec(readFileSync(new URL("../Gateway/migrations/0001_setup_reports.sql", import.meta.url), "utf8"));
+  const db = {
+    prepare(sql) {
+      const statement = sqlite.prepare(sql);
+      function query(values) {
+        return {
+          bind: (...params) => query(params),
+          first: async () => statement.get(...values) ?? null,
+          run: async () => statement.run(...values),
+        };
+      }
+      return query([]);
+    },
+  };
+  return { ...alpha3, SETUP_REPORTS_ENABLED: "1", SETUP_DB: db };
+}
+
+test("Setup reporting requires explicit consent, correct revision, a limiter, and D1", async (t) => {
+  const settings = await withDatabase(t);
+  assert.equal((await worker.fetch(postSetup(), alpha3)).status, 503);
+  assert.equal((await worker.fetch(postSetup(), { ...settings, REPORT_LIMITER: undefined })).status, 503);
+  assert.equal((await worker.fetch(postSetup({ ...setupReport, consent: false }), settings)).status, 400);
+  assert.equal((await worker.fetch(postSetup({ ...setupReport, revision: ref }), settings)).status, 400);
+  assert.equal((await worker.fetch(postSetup(setupReport, "application/jsonp"), settings)).status, 415);
+  assert.equal((await worker.fetch(postSetup({ ...setupReport, tooLarge: "a".repeat(17000) }), settings)).status, 400);
+  const badOp = { id: "transparency", status: "applied", code: "C:\\private" };
+  assert.equal((await worker.fetch(postSetup({ ...setupReport, operations: [badOp] }), settings)).status, 400);
+  const [firstOp] = setupReport.operations;
+  assert.equal((await worker.fetch(postSetup({ ...setupReport, operations: [firstOp, firstOp] }), settings)).status, 400);
+  const limited = { ...settings, REPORT_LIMITER: { limit: async () => ({ success: false }) } };
+  assert.equal((await worker.fetch(postSetup(), limited)).status, 429);
+});
+
+test("D1 has one receipt for concurrent replay and never stores extra fields", async (t) => {
+  const settings = await withDatabase(t);
+  const value = {
+    ...setupReport, username: "private",
+    operations: [{ ...setupReport.operations[0], path: "C:\\private\\user" }],
+  };
+  const results = await Promise.all([worker.fetch(postSetup(value), settings), worker.fetch(postSetup(value), settings)]);
+  assert.deepEqual(results.map((item) => item.status).sort(), [200, 202]);
+  const row = await settings.SETUP_DB.prepare("SELECT * FROM setup_reports").first();
+  assert.ok(!row.payload.includes("private"));
+  assert.equal(row.state, "queued");
+  assert.equal((await worker.fetch(postSetup({ ...setupReport, arch: "x64" }), settings)).status, 409);
+});
+
+test("Scheduled exporter sends once and holds ambiguous GitHub delivery for review", async (t) => {
+  const settings = await withDatabase(t);
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    requests++;
+    assert.equal(init.method, "POST");
+    if (requests > 1) throw new Error("simulated lost response");
+    return Response.json({ number: 42 }, { status: 201 });
+  });
+  await worker.fetch(postSetup(), settings);
+  const next = { ...setupReport, id: "22345678-1234-1234-1234-123456789abc" };
+  await worker.fetch(postSetup(next), settings);
+  await worker.scheduled(null, settings);
+  assert.equal(requests, 0);
+  const enabled = { ...settings, SETUP_EXPORT_ENABLED: "1" };
+  await Promise.all([worker.scheduled(null, enabled), worker.scheduled(null, enabled)]);
+  await worker.scheduled(null, enabled);
+  assert.equal(requests, 2);
+  assert.equal((await settings.SETUP_DB.prepare("SELECT count(*) AS n FROM setup_reports WHERE state = 'delivered'").first()).n, 1);
+  assert.equal((await settings.SETUP_DB.prepare("SELECT count(*) AS n FROM setup_reports WHERE state = 'review'").first()).n, 1);
+});
+
+test("Scheduled retention deletes bounded expired D1 reports", async (t) => {
+  const settings = await withDatabase(t);
+  await worker.fetch(postSetup(), settings);
+  await settings.SETUP_DB.prepare("UPDATE setup_reports SET created_at = 1").run();
+  await worker.scheduled(null, { ...settings, SETUP_EXPORT_ENABLED: "1" });
+  assert.equal(await settings.SETUP_DB.prepare("SELECT id FROM setup_reports").first(), null);
+});

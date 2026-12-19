@@ -77,6 +77,7 @@ function New-YtfPlan($Platform, [string]$Preset, [string]$Purpose, $Adapter) {
             try {
                 $current = & $Adapter.Read $rule
                 if (-not $current.KeyExists) { $status = 'missing-key' }
+                elseif ($current.Managed) { $status = 'managed' }
                 elseif ($current.Exists -and -not (Test-YtfSnapshot $rule $current)) { $status = 'unexpected-value' }
                 elseif ($rule.Id -eq 'game-background-recording' -and -not $current.Exists) { $status = 'unknown-recording-state' }
                 elseif (Test-YtfSameState $current $target) { $status = 'already-set' }

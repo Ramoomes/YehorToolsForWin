@@ -1,0 +1,15 @@
+{
+  "Version": "0.1.0-alpha.3",
+  "Files": {
+    "Launcher.ps1": "faa7992f1ac9ce071635aa24b729a155617af43f3d038b2bd7316efb59dd218a",
+    "Catalog/apps.json": "c66175f1abcd843cfb14463504956b14ab4e7533812cbd7694b2dc25b9507602",
+    "YehorSetup.ps1": "5a153f06d323cec0fde7ef4bc3b142cbe637fc9539c69bc814207222c8ca9dd0",
+    "Restore-YehorSetup.ps1": "5a1d3a0a3b100a0748ffd31ce80eaaa2008c6fc29beed2a8a438343a3cf3ca32",
+    "Setup/Platform.ps1": "0bc0dad0aa738d462b72595b557b4d013984bfc52fb26f4eb821d6a101c5d140",
+    "Setup/Engine.ps1": "7e6785b7045073795afe1a537516c0fd3bcdfd2c407810970b2a63de2172b85c",
+    "Setup/Catalog.ps1": "43114111fe7344687318147beb7e315db6c1e3196751ac316c7356e69d65cb0d",
+    "Setup/Diagnostics.ps1": "a79d713613f898cd541038dbae0772a10d0f549b4d2a777a1c3f50435b3167f0",
+    "Setup/Console.ps1": "8fcc59ea19139dcc70e761253d7e737aba2a6eab4747f88239b13350ab3ca00f",
+    "Setup/Reports.ps1": "a3c8e8e040ddbdda8250c5faaecb5a92c4740071c659295b5fdc8c48f9e1c351"
+  }
+}

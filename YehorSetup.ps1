@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
-    [ValidateSet('Interactive', 'Diagnose', 'Plan', 'Apply', 'Restore', 'Export', 'Send', 'CheckUpdate', 'SelfTest')]
+    [ValidateSet('Interactive', 'Diagnose', 'DeepDiagnose', 'Plan', 'Apply', 'Restore', 'Export', 'Send', 'CheckUpdate', 'Baseline', 'Compare', 'SelfTest')]
     [string]$Mode = 'Interactive',
     [ValidateSet('Auto', 'Standard', 'Lightweight', 'Legacy', 'Custom')]
     [string]$Preset = 'Auto',
@@ -78,6 +78,19 @@ if ($Mode -eq 'Restore') {
     return
 }
 if ($Mode -eq 'Diagnose') { Get-YtfDiagnostics $platform; return }
+if ($Mode -eq 'DeepDiagnose') { Get-YtfExtendedDiagnostics $platform; return }
+if ($Mode -in @('Baseline', 'Compare')) {
+    $problems = New-Object 'System.Collections.Generic.List[object]'
+    $metrics = Get-YtfMetrics $problems
+    $owner = Get-YtfOwner
+    if ($Mode -eq 'Baseline') { Save-YtfBaseline $state $platform $owner $metrics }
+    else { Compare-YtfBaseline $state $platform $owner $metrics }
+    return
+}
+$preference = Get-YtfPreferences $state
+if (-not $PSBoundParameters.ContainsKey('Preset')) { $Preset = $preference.Preset }
+if (-not $PSBoundParameters.ContainsKey('Purpose')) { $Purpose = $preference.Purpose }
+$configuredPreset = $Preset
 
 $diagnostics = $null
 if ($Preset -eq 'Auto' -or $Mode -eq 'Interactive') { $diagnostics = Get-YtfDiagnostics $platform }
@@ -111,7 +124,9 @@ while ($true) {
     Write-Host ''
     Write-Host "Пресет $Preset | назначение $Purpose"
     Write-Host '[1] Настройки  [2] Пресет и назначение  [3] Диагностика'
-    Write-Host '[4] Восстановление  [5] Последний отчёт  [6] Проверить версию  [0] Назад'
+    Write-Host '[4] Восстановление  [5] Последний отчёт  [6] Проверить версию'
+    Write-Host '[7] Сохранить базовый замер  [8] Сравнить с базовым замером'
+    Write-Host '[9] Задачи и компоненты Windows  [К] Каталог  [0] Назад'
     try {
         switch (Read-Host 'Выбор') {
             '1' {
@@ -132,10 +147,14 @@ while ($true) {
             '2' {
                 Write-Host 'Standard — минимум изменений. Lightweight — легче оболочка.'
                 Write-Host 'Legacy — меньше визуальных переходов. Custom — ручной выбор.'
-                $choice = Read-Host 'Standard / Lightweight / Legacy / Custom'
-                if ($choice -in @('Standard','Lightweight','Legacy','Custom')) { $Preset = $choice }
+                $choice = Read-Host 'Auto / Standard / Lightweight / Legacy / Custom'
+                if ($choice -in @('Auto','Standard','Lightweight','Legacy','Custom')) {
+                    $configuredPreset = $choice
+                    $Preset = if ($choice -eq 'Auto') { $diagnostics.Recommendation.Preset } else { $choice }
+                }
                 $target = Read-Host 'General — обычное / Media — интернет и видео / Office — офис / Gaming — игры'
                 if ($target -in @('General','Media','Office','Gaming')) { $Purpose = $target }
+                Save-YtfPreferences $state $configuredPreset $Purpose
                 switch ($Purpose) {
                     Media { Write-Host 'Аппаратное декодирование видео и звук сохраняются. Проверьте одинаковое видео до и после.' }
                     Office { Write-Host 'Поиск, печать и синхронизация документов сохраняются.' }
@@ -168,6 +187,31 @@ while ($true) {
                 } else { Write-Host 'Отчётов пока нет.' }
             }
             '6' { & $PSCommandPath -Mode CheckUpdate -Revision $Revision | Format-List | Out-Host }
+            '7' {
+                if ((Read-Host 'Введите 1, чтобы записать или заменить базовый замер') -eq '1') {
+                    & $PSCommandPath -Mode Baseline -StateRoot $state -Revision $Revision
+                }
+            }
+            '8' {
+                $comparison = & $PSCommandPath -Mode Compare -StateRoot $state -Revision $Revision
+                Write-Host $comparison.Method
+                $comparison.Metrics.PSObject.Properties | ForEach-Object {
+                    $result = $_.Value
+                    if ($null -ne $result.Delta) { Write-Host "$($_.Name): $($result.Before) → $($result.After) (Δ $($result.Delta))" }
+                }
+            }
+            '9' {
+                $data = Get-YtfExtendedDiagnostics $platform
+                Write-Host "Задач доступно: $($data.ScheduledTasks.Count). Компонентов доступно: $($data.Features.Count)."
+                if ($data.ProbeErrors.Count) { Write-Host 'Для части компонентов чтение недоступно.' }
+                if ((Read-Host 'Введите 1, чтобы сохранить результаты локально') -eq '1') {
+                    $null = [IO.Directory]::CreateDirectory($state)
+                    $path = Join-Path $state ('components-' + [guid]::NewGuid().ToString('N') + '.json')
+                    Save-YtfJson $path $data
+                    Write-Host "Отчёт: $path"
+                }
+            }
+            'к' { Show-YtfPlan @(New-YtfPlan $platform $Preset $Purpose $adapter) }
             '0' { return }
         }
     } catch { Write-Host "Операция остановлена. $($_.Exception.Message)" -ForegroundColor Yellow }

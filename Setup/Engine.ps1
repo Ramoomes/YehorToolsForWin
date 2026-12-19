@@ -30,7 +30,9 @@ function Save-YtfJson([string]$Path, $Value) {
 
 function Enter-YtfLock([string]$State, [string]$Owner) {
     if ($Owner -notmatch '^(?<machine>[0-9a-f-]{36})/(?<user>S-[0-9-]+)$') { throw 'invalid-owner' }
-    $mutex = New-Object System.Threading.Mutex($false, "YehorToolsForWin-$($Matches.user)")
+    $name = "YehorToolsForWin-$($Matches.user)"
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { $name = "Global\" + $name }
+    $mutex = New-Object System.Threading.Mutex($false, $name)
     $acquired = $false
     try {
         try { $acquired = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $acquired = $true }
@@ -90,6 +92,10 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
         foreach ($old in $journal.Transactions) {
             if (@($old.Entries | Where-Object Status -eq 'pending').Count) { throw 'Сначала восстановите незавершённую операцию.' }
         }
+        $journal.Transactions = @($journal.Transactions | Where-Object {
+            @($_.Entries | Where-Object Status -ne 'restored').Count -gt 0
+        })
+        if ($journal.Transactions.Count -ge 512) { throw 'Восстановите старые настройки перед созданием новой операции.' }
         $transaction = [pscustomobject]@{
             Id = [guid]::NewGuid().ToString('N')
             StartedUtc = [DateTime]::UtcNow.ToString('o')
@@ -112,7 +118,7 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
                 continue
             }
             $target = [pscustomobject]@{ Exists = $true; Kind = $rule.Kind; Value = $rule.Target }
-            if (-not $current.KeyExists -or -not (Test-YtfSnapshot $rule $current) -or -not (Test-YtfSameState $current $item.Current)) {
+            if (-not $current.KeyExists -or $current.Managed -or -not (Test-YtfSnapshot $rule $current) -or -not (Test-YtfSameState $current $item.Current)) {
                 [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'changed-since-preview' }
                 continue
             }
@@ -125,7 +131,7 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
             Save-YtfJson $path $journal
             try {
                 $rechecked = & $Adapter.Read $rule
-                if (-not $rechecked.KeyExists -or -not (Test-YtfSameState $rechecked $current)) {
+                if (-not $rechecked.KeyExists -or $rechecked.Managed -or -not (Test-YtfSameState $rechecked $current)) {
                     $entry.Status = 'restored'
                     Save-YtfJson $path $journal
                     [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'changed-since-preview' }

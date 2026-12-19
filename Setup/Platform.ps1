@@ -1,10 +1,13 @@
-﻿function Resolve-YtfPlatform($OperatingSystem, [string]$NativeArchitecture) {
+﻿function Resolve-YtfPlatform($OperatingSystem, [string]$NativeArchitecture, [int]$CpuArchitecture = -1) {
     $build = 0
     $null = [int]::TryParse([string]$OperatingSystem.BuildNumber, [ref]$build)
     $arch = switch ($NativeArchitecture) {
         AMD64 { 'x64' }
         x86 { 'x86' }
         default { 'unsupported' }
+    }
+    if (($arch -eq 'x64' -and $CpuArchitecture -ne 9) -or ($arch -eq 'x86' -and $CpuArchitecture -notin @(0,9))) {
+        $arch = 'unsupported'
     }
     $family = 'Other'
     if ($OperatingSystem.Version -like '10.0.*' -and $OperatingSystem.ProductType -eq 1) {
@@ -33,7 +36,10 @@ function Get-YtfPlatform {
         $OperatingSystem = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 8 -ErrorAction Stop
     }
     $native = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-    Resolve-YtfPlatform $OperatingSystem $native
+    $architecture = -1
+    $cpus = @(Get-CimInstance Win32_Processor -Property Architecture -OperationTimeoutSec 8 -ErrorAction Stop)
+    if ($cpus.Count -and $null -ne $cpus[0].Architecture) { $architecture = [int]$cpus[0].Architecture }
+    Resolve-YtfPlatform $OperatingSystem $native $architecture
 }
 
 function Get-YtfOwner {
@@ -48,6 +54,18 @@ function Get-YtfOwner {
     try { return "$machineId/$($identity.User.Value)" } finally { $identity.Dispose() }
 }
 
+function Test-YtfGameDvrPolicy {
+    foreach ($hive in @([Microsoft.Win32.Registry]::CurrentUser, [Microsoft.Win32.Registry]::LocalMachine)) {
+        $policy = $hive.OpenSubKey('SOFTWARE\Policies\Microsoft\Windows\GameDVR')
+        if ($policy) {
+            try {
+                if ('AllowGameDVR' -in $policy.GetValueNames()) { return $true }
+            } finally { $policy.Dispose() }
+        }
+    }
+    return $false
+}
+
 function New-YtfRegistryAdapter {
     @{
         Read = {
@@ -58,7 +76,8 @@ function New-YtfRegistryAdapter {
                 $exists = $Rule.ValueName -in $key.GetValueNames()
                 $kind = if ($exists) { [string]$key.GetValueKind($Rule.ValueName) }
                 $value = if ($exists) { $key.GetValue($Rule.ValueName, $null, 'DoNotExpandEnvironmentNames') }
-                [pscustomobject]@{ KeyExists = $true; Exists = $exists; Kind = $kind; Value = $value }
+                $managed = $Rule.Id -eq 'game-background-recording' -and (Test-YtfGameDvrPolicy)
+                [pscustomobject]@{ KeyExists = $true; Exists = $exists; Kind = $kind; Value = $value; Managed = $managed }
             } finally { $key.Dispose() }
         }
         Write = {

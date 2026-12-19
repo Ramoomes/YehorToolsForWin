@@ -1,27 +1,26 @@
 # YehorToolsForWin
 
-Личный бесплатный инструментарий для Windows. Цель — воспроизводимая установка полезных программ и подготовка уже установленной Windows без постоянной фоновой нагрузки.
+Alpha 3 объединяет каталог YehorTools и YehorSetup для диагностики и обратимой настройки Windows. Цель проверки — Windows 10 22H2, x64 и x86, Windows PowerShell 5.1. Windows 7, 11 и ARM определяются или отклоняются при входе. Подтверждённого выпуска пока нет.
 
-## Два направления
+## Первый запуск
 
-- **YehorTools** — каталог полезных утилит, выбор и скачивание через PowerShell, запуск и обновление, понятные описания и примеры.
-- **YehorSetup** — подготовка компьютера по пресетам Standard, Lightweight, Legacy или Custom: диагностика, программы, настройки и рекомендации по драйверам без автоматической установки.
-
-Первый релиз и текущая разработка — исключительно Windows 10, обязательно x64 и x86 (32-bit), Windows PowerShell 5.1. Windows 11, 7 и 8.1 — отдельные будущие модули. Общий лаунчер определяет ОС и её архитектуру, показывает выбор модулей и блокирует несовместимые действия. Переустановка Windows исключена из текущего проекта.
-
-Начало новой сессии: [HANDOFF.md](HANDOFF.md).
-
-Документы: [IDEAS](IDEAS.md) · [ROADMAP](ROADMAP.md) · [STATUS](STATUS.md) · [AGENTS](AGENTS.md) · [CHANGELOG](CHANGELOG.md) · [PRESET-RULES](PRESET-RULES.md).
-
-Репозиторий приватный. Не хранить пароли, токены, персональные данные и диагностические отчёты с чужих ПК. Первый код v0.1 alpha.2 добавлен; проверенного релиза нет. См. [TESTING.md](TESTING.md) и [Gateway/README.md](Gateway/README.md).
-## Запуск Alpha 2
-
-В Windows PowerShell 5.1 вставьте команду целиком. Перед меню программа покажет уведомление об отправке отчётов. Введите `0`, чтобы отключить отправку на этот запуск.
+Откройте `dev/alpha-3` в приватном репозитории, скачайте ZIP через **Code → Download ZIP** и распакуйте, например, на диск E. Откройте **Windows PowerShell** в корне распакованной папки.
 
 ```powershell
-& { param([switch]$SelfTest) $ErrorActionPreference = 'Stop'; $tls = [Net.ServicePointManager]::SecurityProtocol; $p = Join-Path $env:TEMP ('YTF-' + [guid]::NewGuid().ToString('N') + '.ps1'); try { [Net.ServicePointManager]::SecurityProtocol = $tls -bor [Net.SecurityProtocolType]::Tls12; $r = Invoke-WebRequest -UseBasicParsing -Uri 'https://yehortools-gateway.ordo-bot.workers.dev/bootstrap.ps1' -TimeoutSec 30 -MaximumRedirection 0; $sha = [string]$r.Headers['X-YTF-SHA256']; if ($sha -notmatch '^[a-f0-9]{64}$') { throw 'Missing bootstrap SHA-256' }; [IO.File]::WriteAllBytes($p, $r.RawContentStream.ToArray()); if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $sha) { throw 'Bootstrap SHA-256 mismatch' }; & $p -SelfTest:$SelfTest } finally { [Net.ServicePointManager]::SecurityProtocol = $tls; Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }
+.\Bootstrap.ps1 -SelfTest
+.\Bootstrap.ps1 -StateRoot 'E:\YehorToolsForWin\Data'
 ```
 
-Для самопроверки каталога добавьте ` -SelfTest` после последней закрывающей фигурной скобки. Самопроверка скачивает Bootstrap, Launcher и каталог, сверяет SHA-256 и завершается до меню, установки и отправки отчётов.
+Пункт **5** открывает YehorSetup. Диагностика, предпросмотр и сохранение замера доступны до применения. Стрелки и пробел выбирают действия, Enter показывает план, Esc отменяет выбор. Применение требует отдельного подтверждения. Программы 7-Zip, SumatraPDF и Notepad++ доступны через каталог.
 
-Команда получает скрипты и контрольные суммы с одного HTTPS-шлюза. SHA-256 подтверждает целостность передачи. Доверие к коду зависит от шлюза и опубликованной ревизии. Действующая политика выполнения PowerShell применяется при запуске обоих скриптов.
+В режиме CLI можно получить план без записей реестра, сохранить замер и восстановить последний активный запуск. Путь `Setup` ниже соответствует папке данных лаунчера.
+
+```powershell
+.\YehorSetup.ps1 -Mode Plan -Preset Legacy -Purpose Gaming
+.\YehorSetup.ps1 -Mode DeepDiagnose
+.\Restore-YehorSetup.ps1 -StateRoot 'E:\YehorToolsForWin\Data\Setup' -Approve
+```
+
+Офлайн-запуск проверяет файлы по манифесту из ZIP. Диагностика и восстановление работают без сети, каталог скачивает установщики при необходимости. Для удаления сначала восстановите нужные операции, затем удалите папку программы. Папка данных содержит журнал, отчёты и каталог приложений. Сохраните её, пока требуется откат. Установленные MSI удаляются через «Приложения и возможности» Windows.
+
+[Единая приёмка и команды](TESTING.md) · [Состояние](STATUS.md) · [Правила оптимизации](PRESET-RULES.md) · [Шлюз и публикация](Gateway/README.md).

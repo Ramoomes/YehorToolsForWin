@@ -1,7 +1,7 @@
 #requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-foreach ($name in @('Platform','Engine','Catalog','Diagnostics','Console')) {
+foreach ($name in @('Platform','Engine','Catalog','Diagnostics','Console','Reports')) {
     . (Join-Path $root "Setup/$name.ps1")
 }
 
@@ -23,17 +23,19 @@ if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
 Assert-Ytf ($parseErrors.Count -eq 0) 'all PowerShell files parse'
 
 $os = [pscustomobject]@{ BuildNumber = '19045'; Version = '10.0.19045'; ProductType = 1; Caption = 'Windows 10' }
-$x64 = Resolve-YtfPlatform $os AMD64
-$x86 = Resolve-YtfPlatform $os x86
+$x64 = Resolve-YtfPlatform $os AMD64 9
+$x86 = Resolve-YtfPlatform $os x86 9
 Assert-Ytf ($x64.Supported -and $x64.Architecture -eq 'x64') 'simulated Windows 10 x64'
 Assert-Ytf ($x86.Supported -and $x86.Architecture -eq 'x86') 'simulated Windows 10 x86'
-Assert-Ytf (-not (Resolve-YtfPlatform $os ARM64).Supported) 'ARM64 excluded'
+Assert-Ytf (-not (Resolve-YtfPlatform $os ARM64 12).Supported) 'ARM64 excluded'
+Assert-Ytf (-not (Resolve-YtfPlatform $os AMD64 12).Supported) 'AMD64 emulation does not qualify an ARM CPU'
+Assert-Ytf ((Resolve-YtfPlatform $os x86 0).Supported) 'native x86 without AMD64 extensions can qualify'
 $os.BuildNumber = '22631'
-Assert-Ytf ((Resolve-YtfPlatform $os AMD64).Family -eq 'Windows11' -and -not (Resolve-YtfPlatform $os AMD64).Supported) 'Windows 11 identified and excluded'
+Assert-Ytf ((Resolve-YtfPlatform $os AMD64 9).Family -eq 'Windows11' -and -not (Resolve-YtfPlatform $os AMD64 9).Supported) 'Windows 11 identified and excluded'
 $os.BuildNumber = '19044'
-$oldBuild = Resolve-YtfPlatform $os AMD64
+$oldBuild = Resolve-YtfPlatform $os AMD64 9
 $os.ProductType = 3
-Assert-Ytf (-not (Resolve-YtfPlatform $os AMD64).Supported) 'Windows Server excluded'
+Assert-Ytf (-not (Resolve-YtfPlatform $os AMD64 9).Supported) 'Windows Server excluded'
 
 $fake = @{}
 $writes = [System.Collections.Generic.List[string]]::new()
@@ -122,4 +124,44 @@ Assert-Ytf ((Get-YtfRecommendation $data).Preset -eq 'Legacy') 'HDD and combined
 $data.Metrics.UsedRamMiB = 2000
 $data.Metrics.CpuPercent = 8
 Assert-Ytf ((Get-YtfRecommendation $data).Preset -eq 'Standard') 'HDD alone does not choose Legacy'
+
+$fake['game-background-recording'] | Add-Member -NotePropertyName Managed -NotePropertyValue $true
+$managed = New-YtfPlan $x64 Legacy Gaming $adapter | Where-Object { $_.Rule.Id -eq 'game-background-recording' }
+Assert-Ytf ($managed.Status -eq 'managed') 'managed Game DVR preference is never offered'
+$state = Join-Path ([IO.Path]::GetTempPath()) ('ytf-report-test-' + [guid]::NewGuid().ToString('N'))
+try {
+    Assert-Ytf ((Get-YtfPreferences $state).Preset -eq 'Auto') 'missing preferences use the automatic preset'
+    Save-YtfPreferences $state Legacy Office
+    $preferences = Get-YtfPreferences $state
+    Assert-Ytf ($preferences.Preset -eq 'Legacy' -and $preferences.Purpose -eq 'Office') 'preferences persist independently'
+    Save-YtfPreferences $state Invalid Gaming
+    $preferences = Get-YtfPreferences $state
+    Assert-Ytf ($preferences.Preset -eq 'Auto' -and $preferences.Purpose -eq 'Gaming') 'invalid preference is ignored'
+    $first = [pscustomobject]@{ Samples = 3; SampleIntervalMs = 1000; UsedRamMiB = 2250 }
+    $second = [pscustomobject]@{ Samples = 3; SampleIntervalMs = 1000; UsedRamMiB = 2000 }
+    $baselinePath = Save-YtfBaseline $state $x64 $owner $first
+    Assert-Ytf (Test-Path -LiteralPath $baselinePath -PathType Leaf) 'baseline persists across runs'
+    $comparison = Compare-YtfBaseline $state $x64 $owner $second
+    Assert-Ytf ($comparison.Metrics.UsedRamMiB.Delta -eq -250) 'second session compares with its own baseline'
+    $second.Samples = 2
+    $methodRejected = $false
+    try { Compare-YtfBaseline $state $x64 $owner $second } catch { $methodRejected = $true }
+    Assert-Ytf $methodRejected 'baseline refuses a different sample method'
+
+    $run = Save-YtfRun $state $x64 $before $after @([pscustomobject]@{
+        Id = 'transparency'; Status = 'applied'; Code = 'verified'; PrivatePath = 'C:\private'
+    }) ('a' * 40)
+    $envelope = ConvertTo-YtfReportEnvelope $run | ConvertTo-Json -Depth 6 | ConvertFrom-Json
+    Assert-Ytf ($envelope.consent -eq $true -and $envelope.operations[0].id -eq 'transparency') 'report projects only known fields'
+    Assert-Ytf ($null -eq $envelope.Metrics -and $null -eq $envelope.Platform -and $null -eq $envelope.operations[0].PrivatePath) 'report suppresses machine details and local paths'
+    $file = Get-ChildItem -LiteralPath $state -Filter 'result-*.json' -File | Select-Object -First 1
+    $export = & (Join-Path $root 'YehorSetup.ps1') -Mode Export -ReportPath $file.FullName | ConvertFrom-Json
+    Assert-Ytf ($export.id -eq $run.Id) 'public command exports the projected report offline'
+    $rejected = $false
+    try { & (Join-Path $root 'YehorSetup.ps1') -Mode Send -ReportPath $file.FullName } catch { $rejected = $true }
+    Assert-Ytf $rejected 'public command requires consent before network use'
+    $rejected = $false
+    try { & (Join-Path $root 'YehorSetup.ps1') -Mode Apply } catch { $rejected = $true }
+    Assert-Ytf $rejected 'public apply command requires explicit approval'
+} finally { Remove-Item -LiteralPath $state -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Output "PowerShell: $checks checks passed"

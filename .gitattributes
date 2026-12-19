@@ -1,0 +1,4 @@
+# Release manifests hash the Git blob bytes. Keep those bytes across checkouts.
+*.ps1 -text
+Catalog/apps.json -text
+Catalog/release-files.json text eol=lf

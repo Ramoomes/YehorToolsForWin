@@ -54,3 +54,50 @@ function ConvertTo-YtfReportEnvelope($Report) {
         operations = $ops
     }
 }
+
+function Get-YtfPreferences([string]$State) {
+    $defaults = [pscustomobject]@{ Preset = 'Auto'; Purpose = 'General' }
+    $path = Join-Path $State 'preferences.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $defaults }
+    try {
+        if ((Get-Item -LiteralPath $path).Length -gt 4096) { return $defaults }
+        $data = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($data.Preset -in @('Auto','Standard','Lightweight','Legacy','Custom')) { $defaults.Preset = $data.Preset }
+        if ($data.Purpose -in @('General','Media','Office','Gaming')) { $defaults.Purpose = $data.Purpose }
+    } catch { Write-Verbose 'Не удалось прочитать предпочтения. Используются начальные значения.' }
+    return $defaults
+}
+
+function Save-YtfPreferences([string]$State, [string]$Preset, [string]$Purpose) {
+    $null = [IO.Directory]::CreateDirectory($State)
+    Save-YtfJson (Join-Path $State 'preferences.json') @{ Preset = $Preset; Purpose = $Purpose }
+}
+
+function Save-YtfBaseline([string]$State, $Platform, [string]$Owner, $Metrics) {
+    $null = [IO.Directory]::CreateDirectory($State)
+    $snapshot = [pscustomobject]@{
+        Schema = 1; CapturedUtc = [DateTime]::UtcNow.ToString('o')
+        Owner = $Owner; Build = $Platform.Build; Arch = $Platform.Architecture; Metrics = $Metrics
+    }
+    $path = Join-Path $State 'baseline.json'
+    Save-YtfJson $path $snapshot
+    return $path
+}
+
+function Compare-YtfBaseline([string]$State, $Platform, [string]$Owner, $Metrics) {
+    $path = Join-Path $State 'baseline.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Сначала сохраните базовый замер.' }
+    if ((Get-Item -LiteralPath $path).Length -gt 16384) { throw 'Неверный размер базового замера.' }
+    $snapshot = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($snapshot.Schema -ne 1 -or $snapshot.Owner -cne $Owner -or $snapshot.Build -ne $Platform.Build -or
+        $snapshot.Arch -cne $Platform.Architecture -or $snapshot.Metrics.Samples -ne $Metrics.Samples -or
+        $snapshot.Metrics.SampleIntervalMs -ne $Metrics.SampleIntervalMs) {
+        throw 'Базовый замер относится к другой системе, учётной записи или методике.'
+    }
+    [pscustomobject]@{
+        BaselineUtc = $snapshot.CapturedUtc
+        CapturedUtc = [DateTime]::UtcNow.ToString('o')
+        Method = 'Сравнение двух замеров. Сопоставимую нагрузку между сеансами контролирует пользователь.'
+        Metrics = Compare-YtfMetrics $snapshot.Metrics $Metrics
+    }
+}

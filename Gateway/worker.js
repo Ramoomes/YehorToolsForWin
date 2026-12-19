@@ -1,5 +1,14 @@
+import { exportSetupReport, pruneSetupReports, receiveSetupReport } from "./setup-reports.js";
+
 const repo = "Ramoomes/YehorToolsForWin";
 const allowedFiles = ["Launcher.ps1", "Catalog/apps.json"];
+const alpha3Files = [
+  ...allowedFiles, "YehorSetup.ps1", "Restore-YehorSetup.ps1",
+  "Setup/Platform.ps1", "Setup/Engine.ps1", "Setup/Catalog.ps1",
+  "Setup/Diagnostics.ps1", "Setup/Console.ps1", "Setup/Reports.ps1",
+];
+const alpha3Version = "0.1.0-alpha.3";
+const expectedRef = /^[a-f0-9]{40}$/;
 const appIds = new Set(["7zip", "sumatra", "notepadpp", "core"]);
 const actions = new Set(["install", "launch", "session"]);
 const statuses = new Set(["ok", "skipped", "error"]);
@@ -74,15 +83,40 @@ function sanitize(r) {
   return {id:r.id,version:r.version,revision:r.revision,arch:r.arch,build:r.build,operations};
 }
 export default {
+  async scheduled(_controller, env) {
+    if (!env.SETUP_DB) return;
+    await pruneSetupReports(env.SETUP_DB);
+    if (env.SETUP_REPORTS_ENABLED === "1" && env.SETUP_EXPORT_ENABLED === "1" && env.GITHUB_TOKEN) {
+      await exportSetupReport(env.SETUP_DB, (path, init) => gh(env, path, init));
+    }
+  },
   async fetch(request,env) {
     const path=new URL(request.url).pathname;
-    const ready=Boolean(env.GITHUB_TOKEN && /^[a-f0-9]{40}$/.test(env.RELEASE_REF||""));
+    const ready=Boolean(env.GITHUB_TOKEN && expectedRef.test(env.RELEASE_REF||""));
+    const alpha3=ready && env.RELEASE_VERSION===alpha3Version;
+    const legacyRef=alpha3 ? env.LEGACY_RELEASE_REF : env.RELEASE_REF;
     if(request.method==="GET"&&path==="/") return json({service:"YehorToolsForWin",version:"0.1-alpha.2",status:"online",configured:Boolean(env.GITHUB_TOKEN),releaseReady:ready,reportLimiter:Boolean(env.REPORT_LIMITER)});
     if(!ready) return json({error:"release-not-configured"},503);
     try {
+      if(request.method==="GET"&&path==="/version") {
+        if(!alpha3) return json({error:"alpha3-not-configured"},503);
+        if (!(await limited(env,request,"version"))) return json({error:"rate-limit-or-disabled"},429);
+        return json({revision:env.RELEASE_REF,version:alpha3Version});
+      }
+      if(request.method==="GET"&&path==="/bundle-alpha3") {
+        if(!alpha3) return json({error:"alpha3-not-configured"},503);
+        if (!(await limited(env,request,"bundle-alpha3"))) return json({error:"rate-limit-or-disabled"},429);
+        const entries = await Promise.all(alpha3Files.map(async name => [name, await content(env,name)]));
+        return json({revision:env.RELEASE_REF,version:alpha3Version,files:Object.fromEntries(entries)});
+      }
+      if(request.method==="POST"&&path==="/setup-report") {
+        if(!alpha3) return json({error:"alpha3-not-configured"},503);
+        return await receiveSetupReport(request,env,{limited,readSmall,json});
+      }
       if(request.method==="GET"&&path==="/bootstrap.ps1") {
+        if (!expectedRef.test(legacyRef||"")) return json({error:"legacy-not-configured"},503);
         if (!(await limited(env,request,"download"))) return json({error:"rate-limit-or-disabled"},429);
-        const f=await content(env,"Bootstrap.ps1");
+        const f=await content({...env,RELEASE_REF:legacyRef},"Bootstrap.ps1");
         return new Response(Uint8Array.from(atob(f.content),c=>c.charCodeAt(0)),{headers:{
           "Content-Type":"text/plain; charset=utf-8",
           "Cache-Control":"no-store",
@@ -91,10 +125,11 @@ export default {
         }});
       }
       if(request.method==="GET"&&path==="/bundle") {
+        if (!expectedRef.test(legacyRef||"")) return json({error:"legacy-not-configured"},503);
         if (!(await limited(env,request,"bundle"))) return json({error:"rate-limit-or-disabled"},429);
         const files={};
-        for(const name of allowedFiles) files[name]=await content(env,name);
-        return json({revision:env.RELEASE_REF,files});
+        for(const name of allowedFiles) files[name]=await content({...env,RELEASE_REF:legacyRef},name);
+        return json({revision:legacyRef,files});
       }
       if(request.method==="POST"&&path==="/report") {
         if (!env.REPORT_LIMITER) return json({error:"reporting-disabled"},503);

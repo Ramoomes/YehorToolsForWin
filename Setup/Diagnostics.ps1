@@ -4,7 +4,7 @@
     }
 }
 
-function Get-YtfMetrics($Problems, [int]$Samples = 3) {
+function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
     $cpu = New-Object 'System.Collections.Generic.List[double]'
     $disk = New-Object 'System.Collections.Generic.List[double]'
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -21,6 +21,17 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3) {
     }
     $os = Get-YtfDiagnosticProbe 'memory-load' { Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop } $Problems
     $processes = Get-YtfDiagnosticProbe 'process-count' { @(Get-Process -ErrorAction Stop).Count } $Problems
+    if ($null -eq $Inventory) {
+        $running = Get-YtfDiagnosticProbe 'service-count' {
+            @(Get-CimInstance Win32_Service -Filter "State='Running'" -OperationTimeoutSec 5 -ErrorAction Stop).Count
+        } $Problems
+        $startupEntries = Get-YtfDiagnosticProbe 'startup-count' {
+            @(Get-CimInstance Win32_StartupCommand -OperationTimeoutSec 5 -ErrorAction Stop).Count
+        } $Problems
+    } else {
+        $running = $Inventory.RunningServices
+        $startupEntries = $Inventory.StartupEntries
+    }
     [pscustomobject]@{
         CpuPercent = if ($cpu.Count -eq $Samples) { [Math]::Round(($cpu | Measure-Object -Average).Average, 1) }
         DiskBytesPerSecond = if ($disk.Count -eq $Samples) { [Math]::Round(($disk | Measure-Object -Average).Average) }
@@ -28,6 +39,8 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3) {
             [Math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1024)
         }
         Processes = $processes
+        RunningServices = $running
+        StartupEntries = $startupEntries
         Samples = $Samples
         SampleIntervalMs = 1000
         ProbeDurationMs = $timer.ElapsedMilliseconds
@@ -115,7 +128,13 @@ function Get-YtfDiagnostics($Platform) {
             Get-MpComputerStatus -ErrorAction Stop | Select-Object AntivirusEnabled, RealTimeProtectionEnabled
         } $problems
         Write-Progress -Activity 'Диагностика Windows' -Status 'Замер CPU и диска' -PercentComplete 85
-        $metrics = Get-YtfMetrics $problems
+        $inventory = @{
+            RunningServices = if (-not ($problems.ToArray().Module -contains 'services')) {
+                @($services | Where-Object State -eq 'Running').Count
+            }
+            StartupEntries = if ($startupAvailable) { $startup.Count }
+        }
+        $metrics = Get-YtfMetrics $problems -Inventory $inventory
         $advice = @()
         $systemVolume = @($volumes | Where-Object DeviceID -eq $os.SystemDrive)
         if ($systemVolume.Count -eq 1 -and $null -ne $systemVolume[0].FreeSpace -and $systemVolume[0].FreeSpace -lt 10GB) {
@@ -125,6 +144,12 @@ function Get-YtfDiagnostics($Platform) {
             $advice += 'Накопитель сообщает о проблеме. Сохраните важные данные до интенсивного обслуживания.'
         }
         if (-not @($disks | Where-Object IsSystemDisk).Count) { $advice += 'Тип системного диска не удалось определить.' }
+        if ($startupAvailable -and $startup.Count -ge 10) {
+            $advice += 'Проверьте реально ненужные приложения в Параметры → Приложения → Автозагрузка.'
+        }
+        if ($page.Count -eq 0 -and -not ($problems.ToArray().Module -contains 'pagefile')) {
+            $advice += 'Активный файл подкачки не обнаружен. Проверьте штатное автоматическое управление.'
+        }
         $data = [pscustomobject]@{
             CapturedUtc = [DateTime]::UtcNow.ToString('o')
             Platform = $Platform
@@ -151,15 +176,37 @@ function Get-YtfDiagnostics($Platform) {
 
 function Compare-YtfMetrics($Before, $After) {
     $result = [ordered]@{}
-    foreach ($name in @('CpuPercent', 'DiskBytesPerSecond', 'UsedRamMiB', 'Processes', 'ProbeDurationMs')) {
+    foreach ($name in @('CpuPercent', 'DiskBytesPerSecond', 'UsedRamMiB', 'Processes', 'RunningServices', 'StartupEntries', 'ProbeDurationMs')) {
         $left = $Before.$name
         $right = $After.$name
         $result[$name] = [pscustomobject]@{
             Before = $left
             After = $right
             Delta = if ($null -ne $left -and $null -ne $right) { [Math]::Round($right - $left, 1) }
-            Evidence = if ($null -eq $left -or $null -eq $right) { 'unavailable' } else { 'observed-during-session' }
+            Evidence = if ($null -eq $left -or $null -eq $right) { 'unavailable' } else { 'observed' }
         }
     }
     return [pscustomobject]$result
+}
+
+function Get-YtfExtendedDiagnostics($Platform) {
+    $problems = New-Object 'System.Collections.Generic.List[object]'
+    Write-Progress -Activity 'Расширенная диагностика' -Status 'Планировщик заданий' -PercentComplete 15
+    try {
+        $scheduled = @(Get-YtfDiagnosticProbe 'scheduled-tasks' {
+            Get-ScheduledTask -ErrorAction Stop | Select-Object TaskName, TaskPath, State
+        } $problems)
+        Write-Progress -Activity 'Расширенная диагностика' -Status 'Необязательные компоненты Windows' -PercentComplete 55
+        $features = @(Get-YtfDiagnosticProbe 'optional-features' {
+            Get-CimInstance Win32_OptionalFeature -OperationTimeoutSec 12 -ErrorAction Stop |
+                Select-Object Name, Caption, InstallState
+        } $problems)
+        [pscustomobject]@{
+            CapturedUtc = [DateTime]::UtcNow.ToString('o')
+            Platform = $Platform
+            ScheduledTasks = $scheduled
+            Features = $features
+            ProbeErrors = $problems.ToArray()
+        }
+    } finally { Write-Progress -Activity 'Расширенная диагностика' -Completed }
 }

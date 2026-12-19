@@ -24,6 +24,7 @@ function Show-YtfPlan($Plan) {
             ready { "$before → $($item.Target.Value)" }
             'already-set' { 'уже настроено' }
             'missing-key' { 'раздел недоступен' }
+            'managed' { 'управляется политикой Windows' }
             'read-failed' { 'чтение недоступно' }
             'unexpected-value' { 'неизвестный формат состояния' }
             'unknown-recording-state' { 'состояние записи неизвестно' }
