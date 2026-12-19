@@ -1,4 +1,4 @@
-function Resolve-YtfVolumeAction($Volume, $Disk, [bool]$HasUncorrectedErrors) {
+﻿function Resolve-YtfVolumeAction($Volume, $Disk, [bool]$HasUncorrectedErrors) {
     if ($Volume.DriveType -notin @('Fixed',3) -or $Volume.FileSystem -ne 'NTFS' -or
         $Volume.HealthStatus -ne 'Healthy' -or $Disk.HealthStatus -ne 'Healthy' -or $HasUncorrectedErrors) { return }
     if ($Disk.MediaType -eq 'SSD') { return 'ReTrim' }

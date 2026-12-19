@@ -2,20 +2,24 @@
 
 Дата: 2026-12-17. Нижняя часть документа хранит исследование и проект правил от этой даты. Реализованные правила перечислены в разделе Alpha 4. Цель — Windows 10 x86/x64, без ИИ и новых фоновых служб. Это спецификация для реализации, не готовая инструкция ручного редактирования реестра.
 
-## Реализация Alpha 4
+## Реализация Alpha 5
 
-Каталог в `Setup/Catalog.ps1` содержит 13 применяемых действий. Таблица ниже фиксирует исследование кандидатов. Отсутствие действия в каталоге означает, что оно не применяется в Alpha 4.
+33 действия в Setup/Catalog.ps1. Диагностика, рекомендации, штатная страница Game Mode и обслуживание томов учитываются отдельно.
 
-- 4 исходных действия: прозрачность, анимация окон и панели задач, фоновая запись игрового видео.
-- 3 политики браузеров: Edge Startup Boost, Edge Background Mode, Chrome Background Mode. Проверяются наличие и версия приложения. Действующую политику инструмент не заменяет.
-- 2 правила автозагрузки: Steam и Spotify. Проверяются фиксированная запись Run текущего пользователя, форма команды и подпись ожидаемого издателя. Папки Startup, RunOnce и задания планировщика инвентаризируются без изменения.
-- 2 схемы питания: возврат из High Performance в Balanced, переход из Balanced в Power Saver при подтверждённой работе от батареи. Используются существующие штатные GUID. Свои схемы и параметры процессора сохраняются.
-- 1 настройка Delivery Optimization: прямое получение обновлений без обмена с другими ПК. Требуется администратор и отсутствие управляющей политики. Обновления и расписание Defender диагностируются отдельно.
-- 1 эксперимент: перевод запуска Windows Search из Automatic (Delayed Start) в Manual. Только Legacy General/Gaming, исправный системный HDD, ввод-вывод процесса индексатора и отсутствие зависимых служб. Служба не останавливается, а ручное изменение блокирует автоматическое восстановление. Для Office оставлен поиск в штатном режиме.
+| Направление | Реализовано |
+|---|---|
+| Интерфейс | Прозрачность, анимация окон, панели задач, Win32-анимация внутри окон и подсказок |
+| Браузеры | Edge Startup Boost, фоновый Edge и Chrome, спящие вкладки Edge, 5-минутный таймер при уже включённой политике, экономия памяти Chrome |
+| Windows Store и советы | Фон двух фиксированных пакетов «Новости» и «Погода» при совпадении схемы ADMX, политика системных советов для поддерживаемых редакций |
+| Автозагрузка Run | Steam, Spotify, прямая запись Discord и Teams Classic, OneDrive, Epic, GOG. Требуются ожидаемая команда и Authenticode-подпись |
+| Ярлыки и задачи | Steam и Spotify в папке Startup. Задания входа Steam, Spotify и Epic только при точном совпадении интерактивного пользователя, подписи и разрешённого определения |
+| Обновления и Defender | Delivery Optimization без пиров и отдельный лимит фоновой загрузки. Низкий приоритет плановых проверок Defender без изменения расписания |
+| Питание и игры | Balanced вместо High Performance, Power Saver на батарее, отключение активной фоновой записи по согласию. Game Mode открывается в «Параметрах» |
+| Службы | Эксперименты Windows Search и SysMain: запуск по требованию при подтвердившихся условиях на исправном HDD. Текущий процесс не останавливается |
 
-Измеренные условия, диагностические находки и предлагаемые варианты отображаются отдельно. Порог ввода-вывода используется для фильтрации эксперимента и не доказывает, что виноват накопитель. Условные правила допускают ручное применение после предпросмотра. Рекомендации по сторонним задачам, SysMain и Temp не меняют состояние Windows.
+Standard предлагает проверенные признаки лишнего фона, без автоматического согласия. Lightweight добавляет два визуальных пункта и рекомендации браузера/автозагрузки при нагрузке. Legacy добавляет пять визуальных пунктов, оценивает дефицит памяти и HDD и показывает подходящие эксперименты. Custom сохраняет ручной выбор и ограничения безопасности. Office бережёт поиск, синхронизацию и рабочие уведомления, Media — воспроизведение и нужные программы, Gaming — выбранные игровые клиенты, General опирается на обнаруженные процессы и замеры.
 
-Источники для адаптеров: [Edge Startup Boost](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-browser-policies/startupboostenabled), [Edge Background Mode](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-browser-policies/backgroundmodeenabled), [Chrome Background Mode](https://chromeenterprise.google/policies/background-mode-enabled/), [powercfg](https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/powercfg-command-line-options), [режимы Delivery Optimization](https://learn.microsoft.com/en-us/windows/deployment/do/waas-delivery-optimization-reference), [SCM](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sc-config).
+Источники для контрактов: [Edge SleepingTabs](https://learn.microsoft.com/en-us/deployedge/microsoft-edge-browser-policies/sleepingtabsenabled), [Chrome High Efficiency Mode](https://chromium.googlesource.com/chromium/src/+/main/components/policy/resources/templates/policy_definitions/Miscellaneous/HighEfficiencyModeEnabled.yaml), [App Privacy](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-Privacy), [Delivery Optimization](https://learn.microsoft.com/en-us/windows/deployment/do/waas-delivery-optimization-reference), [SystemParametersInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow), [SCM](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sc-config), [плановые проверки Defender](https://learn.microsoft.com/en-us/defender-endpoint/schedule-antivirus-scans-powershell), [Optimize-Volume](https://learn.microsoft.com/en-us/powershell/module/storage/optimize-volume).
 
 ## 1. Источники и выводы
 

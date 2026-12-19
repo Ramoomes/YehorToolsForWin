@@ -61,7 +61,7 @@ function Get-YtfPlanStatus($Item) {
 }
 
 function Show-YtfPlan($Plan) {
-    $ready = @($Plan | Where-Object Status -eq 'ready').Count
+    $ready = @($Plan | Where-Object { $_.Status -eq 'ready' -and $_.Relevant }).Count
     Write-Host "Доступно: $ready из $(@($Plan).Count)"
     foreach ($group in $Plan | Group-Object { $_.Rule.Category }) {
         Write-Host ''

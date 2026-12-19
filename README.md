@@ -1,27 +1,34 @@
 # YehorToolsForWin
 
-Alpha 4 объединяет каталог 7-Zip, SumatraPDF и Notepad++ с YehorSetup для диагностики и обратимой оптимизации Windows. Цель — Windows 10 22H2 x64/x86, Windows PowerShell 5.1. Кандидат из ветки `dev/alpha-4` предназначен для лабораторной проверки.
+Alpha 5 объединяет YehorSetup и каталог утилит. Целевая система — Windows 10 22H2 x64/x86 и Windows PowerShell 5.1. Ветка `dev/alpha-5` предназначена для лабораторной приёмки.
 
 ## Первый запуск
 
-Скачайте ZIP ветки через **Code → Download ZIP**, распакуйте на диск с запасом места и откройте Windows PowerShell в папке проекта.
+Скачайте ZIP ветки, распакуйте на диск с запасом места и откройте Windows PowerShell в папке проекта.
 
-```powershell
+~~~powershell
 .\Bootstrap.ps1 -SelfTest
 .\Bootstrap.ps1 -StateRoot 'E:\YehorToolsForWin\Data'
-```
+~~~
 
-Пункт **5** открывает YehorSetup. Начните с диагностики и предпросмотра. Стрелки и PgUp/PgDn перемещают по списку, пробел отмечает действие, Enter показывает план, Esc отменяет выбор. Условные действия выбираются вручную, часть требует прав администратора и распространяется на весь ПК.
+В меню выберите **5 → YehorSetup**. Диагностика и план читают систему без применения. Стрелки и PgUp/PgDn перемещают список, Tab меняет фильтр, пробел выбирает действие, Enter показывает полный план. Для условных действий требуется отдельное подтверждение.
 
-```powershell
+~~~powershell
 .\YehorSetup.ps1 -Mode Plan -Preset Legacy -Purpose Gaming
 .\YehorSetup.ps1 -Mode DeepDiagnose
 .\YehorSetup.ps1 -Mode History -StateRoot 'E:\YehorToolsForWin\Data\Setup'
-.\Restore-YehorSetup.ps1 -StateRoot 'E:\YehorToolsForWin\Data\Setup' -Approve
-```
+.\YehorSetup.ps1 -Mode Restore -RestoreAll -Approve -StateRoot 'E:\YehorToolsForWin\Data\Setup'
+~~~
 
-Восстановление по умолчанию берёт последнюю активную операцию. Для точечного отката укажите `-TransactionId` и `-RuleId` из истории. Восстанавливайте под той же учётной записью и из той же папки данных. При конфликте со свежим изменением откат блокируется.
+Точечный откат принимает `-TransactionId` и `-RuleId`. Используйте исходную учётную запись и папку данных. Перед удалением программы сначала откатите выбранные операции. Отчёты и журнал храните, пока нужен откат.
 
-Офлайн-запуск сверяет файлы по манифесту. Каталог использует сеть для скачивания установщиков. Для удаления сначала откатите нужные операции, затем удалите папку программы. Папку данных сохраняйте, пока нужны восстановление и отчёты.
+### Отдельное обслуживание
 
-[Каталог и границы](PRESET-RULES.md) · [Единая приёмка](TESTING.md) · [Состояние](STATUS.md) · [Шлюз](Gateway/README.md).
+~~~powershell
+.\YehorSetup.ps1 -Mode Maintenance -MaintenanceAction Preview -DriveLetter C
+.\YehorSetup.ps1 -Mode Maintenance -MaintenanceAction TempList
+~~~
+
+План тома показывает применимость штатного Defrag или ReTrim. Команды обслуживания и переработки одного старого `.tmp` не участвуют в откате. Образцы для тестового стенда находятся в инструкции приёмки.
+
+[Возможности и ограничения](PRESET-RULES.md) · [Единая приёмка](TESTING.md) · [Состояние](STATUS.md) · [Шлюз](Gateway/README.md).

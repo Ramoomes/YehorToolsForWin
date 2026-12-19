@@ -177,8 +177,8 @@ function Get-YtfServiceSnapshot($Rule) {
     return $result
 }
 
-function Get-YtfAdmxRule($Rule) {
-    $file = Join-Path (Join-Path $env:windir 'PolicyDefinitions') $Rule.PolicyFile
+function Get-YtfAdmxRule($Rule, [string]$PolicyRoot = (Join-Path $env:windir 'PolicyDefinitions')) {
+    $file = Join-Path $PolicyRoot $Rule.PolicyFile
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return $false }
     [xml]$policy = Get-Content -LiteralPath $file -Raw -ErrorAction Stop
     $node = @($policy.policyDefinitions.policies.policy | Where-Object { $_.name -ceq $Rule.PolicyName -and $_.key -ieq $Rule.Key -and $_.class -eq 'Machine' })

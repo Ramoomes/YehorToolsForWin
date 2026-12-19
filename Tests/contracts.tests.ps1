@@ -73,4 +73,16 @@ Assert-YtfContract ($registryInvocation.Hive -ceq 'CurrentUser' -and $registryIn
 Assert-YtfContract ((Get-YtfStartupExecutable $catalog['startup-onedrive'] '"C:\Program Files\Microsoft OneDrive\OneDrive.exe" /background') -ceq
     'C:\Program Files\Microsoft OneDrive\OneDrive.exe') 'OneDrive background launch spelling'
 Assert-YtfContract (-not (Get-YtfStartupExecutable $catalog['startup-onedrive'] '"C:\Program Files\Microsoft OneDrive\OneDrive.exe" /update')) 'OneDrive updater arguments are rejected'
+$admx = Join-Path ([IO.Path]::GetTempPath()) ('ytf-admx-' + [guid]::NewGuid().ToString('N'))
+try {
+    $null = [IO.Directory]::CreateDirectory($admx)
+    $file = Join-Path $admx 'AppPrivacy.admx'
+    $sample = '<policyDefinitions><policies><policy name="LetAppsRunInBackground" class="Machine" key="SOFTWARE\Policies\Microsoft\Windows\AppPrivacy"><elements><multiText valueName="LetAppsRunInBackground_ForceDenyTheseApps"/></elements></policy></policies></policyDefinitions>'
+    [IO.File]::WriteAllText($file, $sample)
+    Assert-YtfContract (Get-YtfAdmxRule $catalog['store-news-weather-background'] $admx) 'local ADMX must confirm path, name, machine scope and type'
+    [IO.File]::WriteAllText($file, $sample.Replace('multiText','text'))
+    Assert-YtfContract (-not (Get-YtfAdmxRule $catalog['store-news-weather-background'] $admx)) 'different ADMX registry value type is rejected'
+    [IO.File]::WriteAllText($file, $sample.Replace('class="Machine"','class="User"'))
+    Assert-YtfContract (-not (Get-YtfAdmxRule $catalog['store-news-weather-background'] $admx)) 'different ADMX scope is rejected'
+} finally { Remove-Item -LiteralPath $admx -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Output "Total contracts: $checks checks passed"
