@@ -1,8 +1,12 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
-param([ValidatePattern('^[a-f0-9]{40}$')][string]$Revision = ('0' * 40), [switch]$SelfTest)
+param(
+    [ValidatePattern('^[a-f0-9]{40}$')][string]$Revision = ('0' * 40),
+    [switch]$SelfTest,
+    [string]$StateRoot
+)
 $ErrorActionPreference = 'Stop'
-$version = '0.1.0-alpha.2'
+$version = '0.1.0-alpha.3'
 $gateway = 'https://yehortools-gateway.ordo-bot.workers.dev'
 $catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Catalog\apps.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $catalog = @($catalog)
@@ -16,24 +20,26 @@ if ($SelfTest) {
     Write-Output 'Catalog OK (no installation)'
     return
 }
-$os = Get-CimInstance Win32_OperatingSystem
-$cpu = @(Get-CimInstance Win32_Processor)[0]
-$build = [int]$os.BuildNumber
-$nativeArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-$arch = if ($nativeArch -eq 'ARM64' -or $nativeArch -eq 'ARM') { 'unsupported' } elseif ([Environment]::Is64BitOperatingSystem -and [int]$cpu.Architecture -eq 9) { 'x64' } elseif (-not [Environment]::Is64BitOperatingSystem -and [int]$cpu.Architecture -in 0,9) { 'x86' } else { 'unsupported' }
-if ($os.ProductType -ne 1 -or $os.Version -notlike '10.0.*' -or $build -ge 22000 -or $build -lt 10240 -or $arch -eq 'unsupported') {
-    Write-Host 'Поддерживается только Windows 10 x86/x64.' -ForegroundColor Yellow
+. (Join-Path $PSScriptRoot 'Setup/Platform.ps1')
+$platform = Get-YtfPlatform
+$build = $platform.Build
+$arch = $platform.Architecture
+if (-not $platform.Supported) {
+    Write-Host 'Целевая система — Windows 10 x86/x64.' -ForegroundColor Yellow
     return
 }
-$state = Join-Path $env:LOCALAPPDATA 'YehorToolsForWin'
+if (-not $StateRoot) { $StateRoot = Join-Path $env:LOCALAPPDATA 'YehorToolsForWin' }
+$state = [IO.Path]::GetFullPath($StateRoot)
 $pending = Join-Path $state 'Pending'
 $root = Join-Path $state 'Library'
 $results = New-Object 'System.Collections.Generic.List[object]'
-$reportEnabled = $true
+$reportEnabled = $false
 Write-Host "YehorToolsForWin $version | Windows 10 $arch (build $build)"
-Write-Host 'По умолчанию отправляется обезличенный технический отчёт в закрытый GitHub владельца.'
-Write-Host 'Данные: версия, сборка ОС, разрядность, операции и коды ошибок. Без имени ПК, путей и личных файлов.'
-if ((Read-Host 'Enter — продолжить; 0 — работать без отправки отчётов') -eq '0') { $reportEnabled = $false }
+if ($Revision -ne ('0' * 40)) {
+    Write-Host 'При согласии в закрытый GitHub отправятся новые и ожидающие отчёты каталога.'
+    Write-Host 'В отчёте версия, сборка, разрядность, операции и коды ошибок.'
+    $reportEnabled = (Read-Host 'Введите 1 для согласия. Enter — только локальные отчёты') -eq '1'
+}
 New-Item -ItemType Directory -Path $pending -Force | Out-Null
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 function Add-Result($App,$Action,$Status,$Code) {
@@ -157,7 +163,7 @@ function Save-Report {
     Set-Content -LiteralPath (Join-Path $state 'LastReport.json') -Value $json -Encoding UTF8
     if ($reportEnabled -and $Revision -ne ('0' * 40)) {
         $part = Join-Path $pending "$id.tmp"
-        Set-Content -LiteralPath $part -Value $json -Encoding UTF8
+        [IO.File]::WriteAllText($part, $json, (New-Object System.Text.UTF8Encoding($false)))
         Move-Item -LiteralPath $part -Destination (Join-Path $pending "$id.json")
         Send-Pending
     }
@@ -169,7 +175,7 @@ try {
         Write-Host ''
         Write-Host "YEHORTOOLS | $root"
         Write-Host '[1] Выбрать программы  [2] Запустить программу  [3] Папка библиотеки'
-        Write-Host '[4] Последний отчёт  [5] YehorSetup (пока недоступен)  [0] Выход'
+        Write-Host '[4] Последний отчёт  [5] YehorSetup  [0] Выход'
         switch (Read-Host 'Выбор') {
             '1' {
                 $selected = @(Select-Apps $catalog)
@@ -197,7 +203,10 @@ try {
                 }
             }
             '4' { $last = Join-Path $state 'LastReport.json'; if (Test-Path -LiteralPath $last) { Get-Content -LiteralPath $last -Encoding UTF8 } else { Write-Host 'Отчёта пока нет.' } }
-            '5' { Write-Host 'YehorSetup запланирован на v0.3–v0.4.' }
+            '5' {
+                try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -StateRoot (Join-Path $state 'Setup') -Revision $Revision }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
             '0' { return }
         }
     }

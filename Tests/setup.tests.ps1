@@ -1,0 +1,125 @@
+#requires -Version 5.1
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+foreach ($name in @('Platform','Engine','Catalog','Diagnostics','Console')) {
+    . (Join-Path $root "Setup/$name.ps1")
+}
+
+$checks = 0
+function Assert-Ytf($Condition, [string]$Message) {
+    if (-not $Condition) { throw "FAILED: $Message" }
+    $script:checks++
+    Write-Output "ok $script:checks - $Message"
+}
+$parseErrors = @(
+    Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.ps1' | ForEach-Object {
+        $tokens = $null
+        $errors = $null
+        $null = [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors)
+        $errors
+    }
+)
+if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+Assert-Ytf ($parseErrors.Count -eq 0) 'all PowerShell files parse'
+
+$os = [pscustomobject]@{ BuildNumber = '19045'; Version = '10.0.19045'; ProductType = 1; Caption = 'Windows 10' }
+$x64 = Resolve-YtfPlatform $os AMD64
+$x86 = Resolve-YtfPlatform $os x86
+Assert-Ytf ($x64.Supported -and $x64.Architecture -eq 'x64') 'simulated Windows 10 x64'
+Assert-Ytf ($x86.Supported -and $x86.Architecture -eq 'x86') 'simulated Windows 10 x86'
+Assert-Ytf (-not (Resolve-YtfPlatform $os ARM64).Supported) 'ARM64 excluded'
+$os.BuildNumber = '22631'
+Assert-Ytf ((Resolve-YtfPlatform $os AMD64).Family -eq 'Windows11' -and -not (Resolve-YtfPlatform $os AMD64).Supported) 'Windows 11 identified and excluded'
+$os.BuildNumber = '19044'
+$oldBuild = Resolve-YtfPlatform $os AMD64
+$os.ProductType = 3
+Assert-Ytf (-not (Resolve-YtfPlatform $os AMD64).Supported) 'Windows Server excluded'
+
+$fake = @{}
+$writes = [System.Collections.Generic.List[string]]::new()
+$failure = @{ Enabled = $false }
+$adapter = @{
+    Read = {
+        param($Rule)
+        if ($fake.ContainsKey($Rule.Id)) { return $fake[$Rule.Id] }
+        return [pscustomobject]@{ KeyExists = $true; Exists = $false; Value = $null; Kind = $null }
+    }.GetNewClosure()
+    Write = {
+        param($Rule, $Snapshot)
+        $writes.Add($Rule.Id)
+        $fake[$Rule.Id] = [pscustomobject]@{
+            KeyExists = $true; Exists = $Snapshot.Exists; Value = $Snapshot.Value; Kind = $Snapshot.Kind
+        }
+        if ($failure.Enabled) { throw 'simulated-interruption-after-write' }
+    }.GetNewClosure()
+}
+$fake['game-background-recording'] = [pscustomobject]@{ KeyExists = $true; Exists = $true; Value = 1; Kind = 'DWord' }
+$fake['window-animation'] = [pscustomobject]@{ KeyExists = $true; Exists = $true; Value = '1'; Kind = 'String' }
+$legacy = @(New-YtfPlan $x64 Legacy Gaming $adapter)
+Assert-Ytf ($legacy.Count -eq 4 -and @($legacy | Where-Object Suggested).Count -eq 3) 'Legacy proposes only reversible low-risk settings'
+Assert-Ytf ($legacy[3].Status -eq 'ready' -and -not $legacy[3].Suggested) 'recording change is explicit'
+Assert-Ytf (@(New-YtfPlan $x86 Lightweight General $adapter | Where-Object Suggested).Count -eq 1) 'Lightweight on synthetic x86'
+Assert-Ytf (@(New-YtfPlan $x64 Standard General $adapter | Where-Object Suggested).Count -eq 0) 'Standard leaves preferences intact by default'
+Assert-Ytf (@(New-YtfPlan $oldBuild Legacy Gaming $adapter | Where-Object Status -ne 'unsupported').Count -eq 0) 'older builds skip writes'
+Assert-Ytf ($writes.Count -eq 0) 'preview makes no writes'
+
+$state = Join-Path ([IO.Path]::GetTempPath()) ('ytf-test-' + [guid]::NewGuid().ToString('N'))
+$owner = '12345678-1234-1234-1234-123456789abc/S-1-5-21-1002'
+try {
+    $selected = @($legacy | Where-Object Suggested)
+    $result = @(Invoke-YtfApply $x64 $state $owner $selected $adapter)
+    Assert-Ytf (@($result | Where-Object Status -eq 'applied').Count -eq 3) 'apply verifies three writes'
+    Assert-Ytf ((Read-YtfJournal $state $owner).Transactions[0].Entries.Count -eq 3) 'all originals are persisted'
+    Assert-Ytf (@(New-YtfPlan $x64 Legacy General $adapter | Where-Object Status -eq 'already-set').Count -eq 3) 'repeated preview detects persisted settings'
+    $stale = @(Invoke-YtfApply $x64 $state $owner $selected $adapter)
+    Assert-Ytf ($writes.Count -eq 3 -and @($stale | Where-Object Code -eq 'changed-since-preview').Count -eq 3) 'stale plan never rewrites'
+    $restored = @(Invoke-YtfRestore $x64 $state $owner $adapter)
+    Assert-Ytf ($restored.Count -eq 3 -and $restored[0].Id -eq 'taskbar-animation' -and @($restored | Where-Object Status -eq 'restored').Count -eq 3) 'restore is verified in reverse order'
+    Assert-Ytf (-not $fake.transparency.Exists -and $fake['window-animation'].Value -ceq '1') 'restore removes created value and returns original string'
+
+    $next = @(New-YtfPlan $x64 Legacy Gaming $adapter | Where-Object Suggested)
+    $failure.Enabled = $true
+    $failed = @(Invoke-YtfApply $x64 $state $owner $next $adapter)
+    $failure.Enabled = $false
+    Assert-Ytf ($failed.Count -eq 1 -and $failed[0].Status -eq 'interrupted' -and $fake.transparency.Value -eq 0) 'interruption after mutation is recorded'
+    $journal = Read-YtfJournal $state $owner
+    Assert-Ytf ($journal.Transactions[-1].Entries[0].Status -eq 'pending') 'interrupted write has a pending journal record'
+    $blocked = $false
+    try { Invoke-YtfApply $x64 $state $owner $next $adapter } catch { $blocked = $true }
+    Assert-Ytf $blocked 'new apply is blocked pending recovery'
+    $fake.transparency = [pscustomobject]@{ KeyExists = $true; Exists = $true; Value = 1; Kind = 'DWord' }
+    $conflict = Invoke-YtfRestore $x64 $state $owner $adapter
+    Assert-Ytf ($conflict.Code -eq 'external-change' -and $fake.transparency.Value -eq 1) 'rollback preserves an external change'
+    $fake.transparency.Value = 0
+    $resumed = Invoke-YtfRestore $x64 $state $owner $adapter
+    Assert-Ytf ($resumed.Status -eq 'restored' -and -not $fake.transparency.Exists) 'rollback resumes after resolving a conflict'
+    $identityFailure = $false
+    try { Read-YtfJournal $state ($owner + '1') } catch { $identityFailure = $true }
+    Assert-Ytf $identityFailure 'another user cannot restore this journal'
+
+    $busy = Enter-YtfLock $state $owner
+    try {
+        $locked = $false
+        try {
+            $unexpectedLock = Enter-YtfLock $state $owner
+            Exit-YtfLock $unexpectedLock
+        } catch { $locked = $true }
+        Assert-Ytf $locked 'journal cannot be opened by a second mutator'
+    } finally { Exit-YtfLock $busy }
+} finally { Remove-Item -LiteralPath $state -Recurse -Force -ErrorAction SilentlyContinue }
+
+$before = [pscustomobject]@{ CpuPercent = 15; UsedRamMiB = 2500; Processes = 45 }
+$after = [pscustomobject]@{ CpuPercent = 10; UsedRamMiB = 2300; Processes = 44 }
+$delta = Compare-YtfMetrics $before $after
+Assert-Ytf ($delta.CpuPercent.Delta -eq -5 -and $delta.UsedRamMiB.Delta -eq -200) 'compare uses the measured delta'
+Assert-Ytf ($null -eq $delta.DiskBytesPerSecond.Delta -and $delta.DiskBytesPerSecond.Evidence -eq 'unavailable') 'missing data is not zero'
+$data = [pscustomobject]@{
+    PhysicalDisks = @([pscustomobject]@{ IsSystemDisk = $true; Media = 'HDD' })
+    TotalRamMiB = 4096; Metrics = [pscustomobject]@{ UsedRamMiB = 3400; CpuPercent = 76 }
+    StartupAvailable = $true; Startup = @()
+}
+Assert-Ytf ((Get-YtfRecommendation $data).Preset -eq 'Legacy') 'HDD and combined pressure suggest Legacy'
+$data.Metrics.UsedRamMiB = 2000
+$data.Metrics.CpuPercent = 8
+Assert-Ytf ((Get-YtfRecommendation $data).Preset -eq 'Standard') 'HDD alone does not choose Legacy'
+Write-Output "PowerShell: $checks checks passed"

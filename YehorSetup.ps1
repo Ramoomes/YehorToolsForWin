@@ -1,0 +1,174 @@
+﻿#requires -Version 5.1
+[CmdletBinding()]
+param(
+    [ValidateSet('Interactive', 'Diagnose', 'Plan', 'Apply', 'Restore', 'Export', 'Send', 'CheckUpdate', 'SelfTest')]
+    [string]$Mode = 'Interactive',
+    [ValidateSet('Auto', 'Standard', 'Lightweight', 'Legacy', 'Custom')]
+    [string]$Preset = 'Auto',
+    [ValidateSet('General', 'Media', 'Office', 'Gaming')]
+    [string]$Purpose = 'General',
+    [string[]]$Include,
+    [string[]]$Exclude,
+    [switch]$Approve,
+    [switch]$AllowConditional,
+    [switch]$Consent,
+    [string]$StateRoot,
+    [string]$ReportPath,
+    [ValidatePattern('^[a-f0-9]{40}$')]
+    [string]$Revision = ('0' * 40)
+)
+
+$ErrorActionPreference = 'Stop'
+foreach ($module in @('Platform', 'Engine', 'Catalog', 'Diagnostics', 'Console', 'Reports')) {
+    . (Join-Path $PSScriptRoot "Setup/$module.ps1")
+}
+$gateway = 'https://yehortools-gateway.ordo-bot.workers.dev'
+if ($Mode -eq 'SelfTest') {
+    $rules = @(Get-YtfRules)
+    if ($rules.Count -eq 0 -or @($rules.Id | Select-Object -Unique).Count -ne $rules.Count) { throw 'invalid-catalog' }
+    Write-Output "YehorSetup: $($rules.Count) rules"
+    return
+}
+if ($Mode -in @('Export', 'Send')) {
+    if (-not $ReportPath) { throw 'Укажите -ReportPath.' }
+    if ($Mode -eq 'Send' -and -not $Consent) { throw 'Для отправки требуется явное согласие: -Consent.' }
+    $file = Get-Item -LiteralPath $ReportPath
+    if ($file.PSIsContainer -or $file.Length -gt 65536) { throw 'Файл отчёта больше 64 КиБ или недоступен.' }
+    $report = Get-Content -LiteralPath $ReportPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $payload = ConvertTo-YtfReportEnvelope $report | ConvertTo-Json -Depth 6
+    if ($Mode -eq 'Export') { $payload; return }
+    $previousTls = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = $previousTls -bor [Net.SecurityProtocolType]::Tls12
+        $request = @{
+            Uri = "$gateway/setup-report"; Method = 'Post'; ContentType = 'application/json; charset=utf-8'
+            Body = [Text.Encoding]::UTF8.GetBytes($payload); TimeoutSec = 15; MaximumRedirection = 0
+        }
+        $reply = Invoke-RestMethod @request
+        if ($reply.accepted -ne $true -or $reply.id -ne $report.Id) { throw 'Шлюз не подтвердил приём отчёта.' }
+        $reply
+    } finally { [Net.ServicePointManager]::SecurityProtocol = $previousTls }
+    return
+}
+if ($Mode -eq 'CheckUpdate') {
+    $previousTls = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = $previousTls -bor [Net.SecurityProtocolType]::Tls12
+        $info = Invoke-RestMethod -Uri "$gateway/version" -TimeoutSec 15 -MaximumRedirection 0
+        if ($info.revision -notmatch '^[a-f0-9]{40}$' -or $info.version -notmatch '^\d+\.\d+\.\d+-alpha\.\d+$') {
+            throw 'Шлюз не предоставил информацию о версии в ожидаемом формате.'
+        }
+        [pscustomobject]@{
+            LocalRevision = $Revision; PublishedRevision = $info.revision; PublishedVersion = $info.version
+            SameRevision = ($Revision -eq $info.revision)
+        }
+    } finally { [Net.ServicePointManager]::SecurityProtocol = $previousTls }
+    return
+}
+if ($Mode -in @('Apply', 'Restore') -and -not $Approve) { throw 'Для изменения системы требуется -Approve.' }
+
+if ($Mode -eq 'Interactive') { Write-Host 'YehorSetup | определяем систему...' }
+$platform = Get-YtfPlatform
+if (-not $platform.Supported) { throw "Целевая система Windows 10 x86/x64. Обнаружено: $($platform.Family) $($platform.Architecture)." }
+if (-not $StateRoot) { $StateRoot = Join-Path $env:LOCALAPPDATA 'YehorToolsForWin/Setup' }
+$state = [IO.Path]::GetFullPath($StateRoot)
+$adapter = New-YtfRegistryAdapter
+if ($Mode -eq 'Restore') {
+    Invoke-YtfRestore $platform $state (Get-YtfOwner) $adapter
+    return
+}
+if ($Mode -eq 'Diagnose') { Get-YtfDiagnostics $platform; return }
+
+$diagnostics = $null
+if ($Preset -eq 'Auto' -or $Mode -eq 'Interactive') { $diagnostics = Get-YtfDiagnostics $platform }
+if ($Preset -eq 'Auto') { $Preset = $diagnostics.Recommendation.Preset }
+$known = @((Get-YtfRules).Id)
+foreach ($id in @($Include) + @($Exclude)) { if ($id -and $id -notin $known) { throw "Неизвестная настройка: $id" } }
+if ($Mode -in @('Plan', 'Apply')) {
+    $plan = @(New-YtfPlan $platform $Preset $Purpose $adapter)
+    if ($Mode -eq 'Plan') { $plan; return }
+    $selection = @($plan | Where-Object {
+        if ($_.Status -ne 'ready') { return $false }
+        if ($_.Rule.Id -in $Exclude) { return $false }
+        if ($_.Rule.Risk -eq 'conditional') { return ($AllowConditional -and $_.Rule.Id -in $Include -and $_.Relevant) }
+        if ($Include) { return ($_.Rule.Id -in $Include) }
+        return $_.Suggested
+    })
+    $selectedIds = @($selection | ForEach-Object { $_.Rule.Id })
+    $denied = @($plan | Where-Object { $_.Rule.Id -in $Include -and $_.Rule.Id -notin $Exclude -and $_.Status -eq 'ready' -and $_.Rule.Id -notin $selectedIds })
+    if ($denied.Count) { throw 'Условной настройке требуется подходящий профиль и -AllowConditional.' }
+    if (-not $selection.Count) { $plan; return }
+    $problems = New-Object 'System.Collections.Generic.List[object]'
+    $before = if ($diagnostics) { $diagnostics.Metrics } else { Get-YtfMetrics $problems }
+    $operations = @(Invoke-YtfApply $platform $state (Get-YtfOwner) $selection $adapter)
+    $after = Get-YtfMetrics $problems
+    Save-YtfRun $state $platform $before $after $operations $Revision
+    return
+}
+
+Show-YtfDiagnostics $diagnostics
+while ($true) {
+    Write-Host ''
+    Write-Host "Пресет $Preset | назначение $Purpose"
+    Write-Host '[1] Настройки  [2] Пресет и назначение  [3] Диагностика'
+    Write-Host '[4] Восстановление  [5] Последний отчёт  [6] Проверить версию  [0] Назад'
+    try {
+        switch (Read-Host 'Выбор') {
+            '1' {
+                $plan = @(New-YtfPlan $platform $Preset $Purpose $adapter)
+                $selection = @(Select-YtfPlan $plan)
+                if (-not $selection.Count) { break }
+                Show-YtfPlan $selection
+                if ((Read-Host 'Введите 1 для применения') -ne '1') { break }
+                if (@($selection | Where-Object { $_.Rule.Risk -eq 'conditional' }).Count -and
+                    (Read-Host 'Подтвердите изменение записи игр словом ЗАПИСЬ') -cne 'ЗАПИСЬ') { break }
+                $problems = New-Object 'System.Collections.Generic.List[object]'
+                $before = Get-YtfMetrics $problems
+                $operations = @(Invoke-YtfApply $platform $state (Get-YtfOwner) $selection $adapter)
+                $after = Get-YtfMetrics $problems
+                $report = Save-YtfRun $state $platform $before $after $operations $Revision
+                Show-YtfRun $report
+            }
+            '2' {
+                Write-Host 'Standard — минимум изменений. Lightweight — легче оболочка.'
+                Write-Host 'Legacy — меньше визуальных переходов. Custom — ручной выбор.'
+                $choice = Read-Host 'Standard / Lightweight / Legacy / Custom'
+                if ($choice -in @('Standard','Lightweight','Legacy','Custom')) { $Preset = $choice }
+                $target = Read-Host 'General — обычное / Media — интернет и видео / Office — офис / Gaming — игры'
+                if ($target -in @('General','Media','Office','Gaming')) { $Purpose = $target }
+                switch ($Purpose) {
+                    Media { Write-Host 'Аппаратное декодирование видео и звук сохраняются. Проверьте одинаковое видео до и после.' }
+                    Office { Write-Host 'Поиск, печать и синхронизация документов сохраняются.' }
+                    Gaming { Write-Host 'Если включена фоновая запись, её можно отключить отдельным пунктом.' }
+                }
+            }
+            '3' {
+                $diagnostics = Get-YtfDiagnostics $platform
+                Show-YtfDiagnostics $diagnostics
+                if ((Read-Host 'Введите 1, чтобы сохранить подробную диагностику локально') -eq '1') {
+                    $null = [IO.Directory]::CreateDirectory($state)
+                    $path = Join-Path $state ('diagnostics-' + [guid]::NewGuid().ToString('N') + '.json')
+                    Save-YtfJson $path $diagnostics
+                    Write-Host "Диагностика: $path"
+                }
+            }
+            '4' {
+                if ((Read-Host 'Введите 1, чтобы восстановить последнюю активную операцию') -eq '1') {
+                    $restored = @(Invoke-YtfRestore $platform $state (Get-YtfOwner) $adapter)
+                    if ($restored.Count) { $restored | Format-Table -AutoSize | Out-Host }
+                    else { Write-Host 'Активных операций в журнале нет.' }
+                }
+            }
+            '5' {
+                $last = Get-ChildItem -LiteralPath $state -Filter 'result-*.json' -File -ErrorAction SilentlyContinue |
+                    Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+                if ($last) {
+                    Show-YtfRun (Get-Content -LiteralPath $last.FullName -Raw -Encoding UTF8 | ConvertFrom-Json)
+                    Write-Host $last.FullName
+                } else { Write-Host 'Отчётов пока нет.' }
+            }
+            '6' { & $PSCommandPath -Mode CheckUpdate -Revision $Revision | Format-List | Out-Host }
+            '0' { return }
+        }
+    } catch { Write-Host "Операция остановлена. $($_.Exception.Message)" -ForegroundColor Yellow }
+}
