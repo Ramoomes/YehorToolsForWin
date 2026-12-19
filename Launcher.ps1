@@ -7,7 +7,7 @@ param(
     [uri]$GatewayUri = 'https://yehortools-gateway.ordo-bot.workers.dev'
 )
 $ErrorActionPreference = 'Stop'
-$version = '0.1.0-alpha.4'
+$version = '0.1.0-alpha.5'
 if (-not $GatewayUri.IsAbsoluteUri -or $GatewayUri.Scheme -ne 'https' -or -not $GatewayUri.Host -or
     $GatewayUri.AbsolutePath -ne '/' -or $GatewayUri.UserInfo -or $GatewayUri.Query -or $GatewayUri.Fragment) {
     throw 'Адрес шлюза должен быть HTTPS-адресом без пути, параметров и учётных данных.'

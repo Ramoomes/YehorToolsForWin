@@ -65,6 +65,9 @@
         @{ Id = 'edge-startup-boost'; Application = 'Edge'; ValueName = 'StartupBoostEnabled'; MinVersion = 88; Name = 'Edge: отключить предварительный запуск'; Benefit = 'Убирает запуск процессов Edge при входе в Windows'; Caveat = 'Первое открытие Edge может занять дольше.' }
         @{ Id = 'edge-background'; Application = 'Edge'; ValueName = 'BackgroundModeEnabled'; MinVersion = 77; Name = 'Edge: отключить фоновый режим'; Benefit = 'Останавливает поддержку фонового режима браузера после закрытия окон'; Caveat = 'Фоновые уведомления и расширения могут перестать работать после закрытия браузера.' }
         @{ Id = 'chrome-background'; Application = 'Chrome'; ValueName = 'BackgroundModeEnabled'; MinVersion = 19; Name = 'Chrome: отключить фоновый режим'; Benefit = 'Останавливает поддержку фонового режима браузера после закрытия окон'; Caveat = 'Фоновые уведомления и расширения могут перестать работать после закрытия браузера.' }
+        @{ Id = 'edge-sleeping-tabs'; Application = 'Edge'; ValueName = 'SleepingTabsEnabled'; MinVersion = 88; Target = 1; Name = 'Edge: включить спящие вкладки'; Benefit = 'Снижает нагрузку от неактивных вкладок'; Caveat = 'Настройка браузера будет управляться политикой. Звук и видео учитываются браузером.' }
+        @{ Id = 'edge-sleeping-tabs-5m'; Application = 'Edge'; ValueName = 'SleepingTabsTimeout'; MinVersion = 88; Target = 300; AllowedValues = @(300); RequiredPolicy = 'SleepingTabsEnabled'; Name = 'Edge: усыплять вкладки через 5 минут'; Benefit = 'Раньше освобождает ресурсы без закрытия браузера'; Caveat = 'Требует уже включённой политики спящих вкладок. Пауза может мешать сайтам с длительной фоновой работой.' }
+        @{ Id = 'chrome-memory-saver'; Application = 'Chrome'; ValueName = 'HighEfficiencyModeEnabled'; MinVersion = 108; Target = 1; Name = 'Chrome: включить экономию памяти'; Benefit = 'Chrome освобождает память неактивных вкладок'; Caveat = 'Отброшенные вкладки могут загружаться заново при возвращении.' }
     )
     foreach ($policy in $browserPolicies) {
         $policy.Provider = 'MachineRegistry'
@@ -89,9 +92,73 @@
         Benefit = 'Исключает фоновую раздачу обновлений другим компьютерам'
         Caveat = 'Обновления продолжают загружаться по HTTP. Локальная сеть может потерять экономию трафика на нескольких ПК.'
     }
+    $rules += @{
+        Id = 'delivery-background-cap'; Name = 'Обновления: ограничить фоновую загрузку до 30%'
+        Category = 'Обновления'; Provider = 'MachineRegistry'; Access = 'Administrator'; Risk = 'conditional'
+        Key = 'SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'; ValueName = 'DOPercentageMaxBackgroundBandwidth'
+        Kind = 'DWord'; AllowedValues = @(30); Target = 30; PolicyFile = 'DeliveryOptimization.admx'
+        PolicyName = 'PercentageMaxBackgroundBandwidth'; MdmArea = 'DeliveryOptimization'; MdmValue = 'DOPercentageMaxBackgroundBandwidth'
+        Editions = @('Professional','ProfessionalN','Enterprise','EnterpriseN','EnterpriseS','Education','EducationN','IoTEnterprise','IoTEnterpriseS')
+        Profiles = @(); Purposes = @('General','Media','Office','Gaming')
+        Benefit = 'Освобождает часть полосы при фоновой загрузке обновлений'; Caveat = 'Загрузка может длиться дольше; передача от LAN-пиров не ограничивается.'
+        Dependencies = 'Редакция Pro/Enterprise/Education/IoT, локальная ADMX и отсутствие более приоритетной политики'
+        Verification = 'Сверить процент фоновой загрузки в Delivery Optimization'
+    }
+    $rules += @{
+        Id = 'windows-tips'; Name = 'Windows: убрать системные советы'
+        Category = 'Рекомендации Windows'; Provider = 'MachineRegistry'; Access = 'Administrator'; Risk = 'conditional'
+        Key = 'SOFTWARE\Policies\Microsoft\Windows\CloudContent'; ValueName = 'DisableSoftLanding'; Kind = 'DWord'
+        Target = 1; PolicyFile = 'CloudContent.admx'; PolicyName = 'DisableSoftLanding'; MdmArea = 'Experience'; MdmValue = 'AllowWindowsTips'
+        Editions = @('Enterprise','EnterpriseN','EnterpriseS','Education','EducationN','IoTEnterprise','IoTEnterpriseS')
+        Profiles = @(); Purposes = @('General','Media','Office','Gaming')
+        Benefit = 'Убирает подсказки о возможностях Windows'; Caveat = 'Новые пользователи не будут видеть эти системные советы.'
+        Dependencies = 'Поддерживаемая редакция и локальная политика'
+        Verification = 'Сверить политику и появление подсказок после повторного входа'
+    }
+    $rules += @{
+        Id = 'store-news-weather-background'; Name = 'Ограничить фон приложений «Новости» и «Погода»'
+        Category = 'Фоновые приложения'; Provider = 'MachineRegistry'; Access = 'Administrator'; Risk = 'conditional'
+        Key = 'SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'; ValueName = 'LetAppsRunInBackground_ForceDenyTheseApps'
+        Kind = 'MultiString'; Target = @('Microsoft.BingNews_8wekyb3d8bbwe','Microsoft.BingWeather_8wekyb3d8bbwe')
+        PolicyFile = 'AppPrivacy.admx'; PolicyName = 'LetAppsRunInBackground'
+        MdmArea = 'Privacy'; MdmValue = 'LetAppsRunInBackground_ForceDenyTheseApps'
+        Editions = @('Professional','ProfessionalN','Enterprise','EnterpriseN','EnterpriseS','Education','EducationN','IoTEnterprise','IoTEnterpriseS')
+        Profiles = @(); Purposes = @('General','Media','Office','Gaming')
+        Benefit = 'Запрещает фоновую работу только этих двух пакетов'; Caveat = 'Живые данные, уведомления и плитки этих приложений могут перестать обновляться.'
+        Dependencies = 'Оба штатных пакета, поддерживаемая редакция и проверенная локальная ADMX'
+        Verification = 'Сверить ограничение этих двух Package Family Name'
+    }
+    $rules += @{
+        Id = 'defender-scheduled-low-priority'; Name = 'Defender: низкий приоритет плановой проверки'
+        Category = 'Обслуживание'; Provider = 'Defender'; Access = 'Administrator'; Risk = 'conditional'
+        Kind = 'DefenderPriority'; Target = 1; StartingValue = 0; Profiles = @(); Purposes = @('General','Media','Office','Gaming')
+        Benefit = 'Уменьшает конкуренцию плановой проверки за CPU'; Caveat = 'Плановая проверка может завершаться позже.'
+        Dependencies = 'Активный Microsoft Defender, доступный штатный командлет и отсутствие политики'
+        Verification = 'Перечитать EnableLowCpuPriority, сохраняя расписание и режим защиты'
+        Recovery = 'Восстановить исходный приоритет через Set-MpPreference'
+    }
+    $rules += @{
+        Id = 'ui-client-animation'; Name = 'Отключить анимацию внутри окон'; Category = 'Интерфейс'
+        Provider = 'Visual'; Kind = 'VisualFlag'; Query = 0x1042; Set = 0x1043
+        Profiles = @('Legacy'); Benefit = 'Убирает переходы у приложений, которые учитывают настройку Windows'
+        Caveat = 'Интерфейс реагирует без части анимаций. Шрифты, контраст и читаемость сохраняются.'
+        Verification = 'Перечитать клиентскую анимацию через SystemParametersInfo'
+    }
+    $rules += @{
+        Id = 'ui-tooltip-animation'; Name = 'Отключить анимацию всплывающих подсказок'; Category = 'Интерфейс'
+        Provider = 'Visual'; Kind = 'VisualFlag'; Query = 0x1016; Set = 0x1017
+        Profiles = @('Lightweight','Legacy'); Benefit = 'Убирает эффект появления подсказок, которые использует Win32'
+        Caveat = 'Сами подсказки остаются доступны.'
+        Verification = 'Перечитать значение SPI_GETTOOLTIPANIMATION'
+    }
     $startupApps = @(
         @{ Id = 'startup-steam'; Name = 'Steam: убрать запуск при входе'; Application = 'Steam'; ValueName = 'Steam'; FileName = 'steam.exe'; Arguments = '-silent'; Publisher = 'Valve( Corp(oration)?\.?)?'; Purposes = @('General', 'Media', 'Office', 'Gaming') }
         @{ Id = 'startup-spotify'; Name = 'Spotify: убрать запуск при входе'; Application = 'Spotify'; ValueName = 'Spotify'; FileName = 'Spotify.exe'; Arguments = '(?:--autostart(?: --minimized)?|--minimized)'; Publisher = 'Spotify( AB)?'; Purposes = @('General', 'Media', 'Office', 'Gaming') }
+        @{ Id = 'startup-discord'; Name = 'Discord: убрать запуск при входе'; Application = 'Discord'; ValueName = 'Discord'; FileName = 'Discord.exe'; Arguments = '(?:--start-minimized)?'; Publisher = 'Discord Inc\.?'; Uses = @('Gaming','General') }
+        @{ Id = 'startup-teams-classic'; Name = 'Teams Classic: убрать прямой запуск при входе'; Application = 'Teams'; ValueName = 'Teams'; FileName = 'Teams.exe'; Arguments = '(?:--system-initiated)?'; Publisher = 'Microsoft Corporation'; Uses = @('Office') }
+        @{ Id = 'startup-onedrive'; Name = 'OneDrive: убрать запуск синхронизации при входе'; Application = 'OneDrive'; ValueName = 'OneDrive'; FileName = 'OneDrive.exe'; Arguments = '/background'; Publisher = 'Microsoft Corporation'; Uses = @('Office','General') }
+        @{ Id = 'startup-epic'; Name = 'Epic Games Launcher: убрать запуск при входе'; Application = 'Epic'; ValueName = 'EpicGamesLauncher'; FileName = 'EpicGamesLauncher.exe'; Arguments = '-silent'; Publisher = 'Epic Games,? Inc\.?'; Uses = @('Gaming') }
+        @{ Id = 'startup-gog'; Name = 'GOG Galaxy: убрать запуск при входе'; Application = 'GOG'; ValueName = 'GalaxyClient'; FileName = 'GalaxyClient.exe'; Arguments = '/launchViaAutoStart'; Publisher = 'GOG sp\. z o\.o\.'; Uses = @('Gaming') }
     )
     foreach ($app in $startupApps) {
         $app.Provider = 'Startup'
@@ -107,8 +174,38 @@
         $app.Verification = 'Сверить Run после удаления и проверить следующий вход в Windows'
         $app.Recovery = 'Вернуть точную исходную команду после повторной проверки пути и подписи'
         $app.Benefit = 'Убирает запуск приложения и связанное с ним потребление CPU, памяти и диска при входе'
-        $app.Caveat = 'Программу потребуется открыть вручную. Её настройки могут снова создать запись.'
+        $app.Caveat = if ($app.Id -eq 'startup-onedrive') {
+            'Синхронизация и резервное копирование начнутся после ручного запуска OneDrive.'
+        } else { 'Программу потребуется открыть вручную. Её настройки могут снова создать запись.' }
         $rules += $app
+        if ($app.Id -in @('startup-steam','startup-spotify','startup-epic')) {
+            $task = $app.Clone()
+            $task.Id = $app.Id.Replace('startup-','task-logon-')
+            $task.Name = "$($app.Application): отключить проверенное задание входа"
+            $task.Provider = 'Task'
+            $task.Category = 'Планировщик'
+            $task.Access = 'Administrator'
+            $task.Kind = 'TaskEnabled'
+            $task.TargetPresent = $true
+            $task.Target = 0
+            $task.Dependencies = 'Единственное интерактивное задание входа текущего пользователя с подписанным приложением'
+            $task.Verification = 'Сверить идентичность определения задания и его Enabled'
+            $task.Recovery = 'Вернуть Enabled только исходному неизменённому заданию'
+            $rules += $task
+        }
+        if ($app.Id -in @('startup-steam','startup-spotify')) {
+            $shortcut = $app.Clone()
+            $shortcut.Id = $app.Id.Replace('startup-','folder-startup-')
+            $shortcut.Name = "$($app.Application): убрать проверенный ярлык из папки автозагрузки"
+            $shortcut.Provider = 'StartupFolder'
+            $shortcut.Kind = 'FolderEnabled'
+            $shortcut.TargetPresent = $true
+            $shortcut.Target = 0
+            $shortcut.Dependencies = 'Один проверенный .lnk в папке Startup текущего пользователя'
+            $shortcut.Verification = 'Сверить отсутствие ярлыка в Startup и сохранение исходных байтов'
+            $shortcut.Recovery = 'Вернуть исходный ярлык без перезаписи нового'
+            $rules += $shortcut
+        }
     }
     $rules += @{
         Id = 'power-balanced'; Name = 'Вернуть сбалансированную схему вместо высокой производительности'
@@ -134,7 +231,7 @@
     }
     $rules += @{
         Id = 'search-manual-hdd'; Name = 'Windows Search: запуск по требованию на HDD'
-        Category = 'Службы'; Provider = 'Service'; Access = 'Administrator'; Risk = 'conditional'; Experimental = $true
+        Category = 'Службы'; Provider = 'Service'; ServiceName = 'WSearch'; Access = 'Administrator'; Risk = 'conditional'; Experimental = $true
         Kind = 'ServiceMode'; Target = 'Manual'; StartingValue = 'DelayedAuto'
         Profiles = @(); Purposes = @('General', 'Gaming')
         Dependencies = 'Legacy, исправный системный HDD, подтверждённый ввод-вывод индексатора и отсутствие зависимых служб'
@@ -142,6 +239,17 @@
         Caveat = 'Поиск по файлам и почте может стать медленнее. Текущий процесс не останавливается; сравнивайте после перезапуска.'
         Verification = 'Прочитать тип запуска из SCM и проверить поиск после загрузки'
         Recovery = 'Вернуть отложенный автоматический запуск, если он не был изменён независимо'
+    }
+    $rules += @{
+        Id = 'sysmain-manual-hdd'; Name = 'SysMain: запуск по требованию на HDD'
+        Category = 'Службы'; Provider = 'Service'; ServiceName = 'SysMain'; Access = 'Administrator'; Risk = 'conditional'; Experimental = $true
+        Kind = 'ServiceMode'; Target = 'Manual'; StartingValue = @('Automatic','DelayedAuto')
+        Profiles = @(); Purposes = @('General','Gaming')
+        Dependencies = 'Legacy, исправный системный HDD, отдельный активный процесс SysMain и отсутствие зависимых служб'
+        Benefit = 'Позволяет сравнить работу HDD до и после отмены автоматического запуска SysMain'
+        Caveat = 'Кэширование может замедлиться. Служба в текущем сеансе не останавливается.'
+        Verification = 'Проверить тип запуска и повторить холодный запуск приложений'
+        Recovery = 'Вернуть исходный автоматический или отложенный запуск'
     }
     foreach ($values in $rules) {
         $rule = $common.Clone()
@@ -161,9 +269,13 @@ function Test-YtfRulePlatform($Rule, $Platform) {
         $Platform.Build -le $Rule.MaxBuild -and $Platform.Architecture -in $Rule.Architectures)
 }
 
-function Get-YtfTarget($Rule) {
+function Get-YtfTarget($Rule, $Current) {
     if (-not $Rule.TargetPresent) { return [pscustomobject]@{ Exists = $false; Kind = $null; Value = $null } }
-    [pscustomobject]@{ Exists = $true; Kind = $Rule.Kind; Value = $Rule.Target }
+    $target = [pscustomobject]@{ Exists = $true; Kind = $Rule.Kind; Value = $Rule.Target }
+    if ($Rule.Kind -in @('TaskEnabled','FolderEnabled')) {
+        $target | Add-Member -NotePropertyName Binding -NotePropertyValue $Current.Binding
+    }
+    return $target
 }
 
 function Get-YtfCurrentStatus($Rule, $Current, $Target) {
@@ -185,28 +297,21 @@ function New-YtfPlan($Platform, [string]$Preset, [string]$Purpose, $Adapter, $Di
         if (Test-YtfRulePlatform $rule $Platform) {
             try {
                 $current = & $Adapter.Read $rule $Adapter
+                $target = Get-YtfTarget $rule $current
                 $status = Get-YtfCurrentStatus $rule $current $target
-                if ($status -eq 'ready' -and $rule.Experimental -and $Preset -ne 'Legacy') { $status = 'experimental-profile' }
+                if ($status -eq 'ready' -and $rule.Experimental -and $Preset -notin @('Legacy','Custom')) { $status = 'experimental-profile' }
             } catch { $status = 'read-failed' }
         }
-        $relevant = $Purpose -in $rule.Purposes -and (-not $rule.Experimental -or $Preset -eq 'Legacy')
+        $relevant = ($Purpose -in $rule.Purposes -or ($Preset -eq 'Custom' -and -not $rule.Experimental)) -and
+            (-not $rule.Experimental -or $Preset -in @('Legacy','Custom'))
         $profileDefault = $rule.Risk -eq 'low' -and $Preset -in $rule.Profiles
-        $recommended = $false
         $reason = if ($profileDefault) { 'Предлагается в выбранном аппаратном пресете.' }
-            else { 'Применяется только по ручному выбору.' }
+            else { 'Доступно по ручному выбору.' }
         if ($rule.Risk -eq 'conditional') { $reason = 'Требуется отдельное согласие.' }
-        if ($status -eq 'ready' -and $relevant -and $Preset -in @('Lightweight','Legacy')) {
-            if (($rule.Id -eq 'startup-steam' -and $Purpose -in @('Office','Media')) -or
-                ($rule.Id -eq 'startup-spotify' -and $Purpose -in @('Office','Gaming'))) {
-                $recommended = $true
-                $reason = 'Запись обнаружена. Для этого назначения проверьте, нужен ли запуск при входе.'
-            } elseif ($rule.Id -in @('edge-background','chrome-background','edge-startup-boost')) {
-                $processName = if ($rule.Application -eq 'Edge') { 'msedge' } else { 'chrome' }
-                if (@($Diagnostics.BackgroundApps | Where-Object { $_.Name -eq $processName -and $_.BackgroundOnly }).Count) {
-                    $recommended = $true
-                    $reason = 'Обнаружен браузер без видимого окна. Проверьте, нужна ли его фоновая работа.'
-                }
-            }
+        $recommended = $false
+        if ($status -eq 'ready' -and $relevant -and $Preset -ne 'Custom') {
+            $action = Get-YtfRecommendationReason $rule $Preset $Purpose $Diagnostics
+            if ($action) { $recommended = $true; $reason = $action }
         }
         [pscustomobject]@{
             Rule = $rule
@@ -218,5 +323,49 @@ function New-YtfPlan($Platform, [string]$Preset, [string]$Purpose, $Adapter, $Di
             Relevant = $relevant
             Reason = $reason
         }
+    }
+}
+
+function Get-YtfRecommendationReason($Rule, [string]$Preset, [string]$Purpose, $Diagnostics) {
+    $apps = @($Diagnostics.BackgroundApps)
+    $pressure = $Diagnostics.Recommendation.Pressure
+    if ($Rule.Provider -in @('Startup','Task','StartupFolder')) {
+        $uses = if ($Rule.Uses) { $Rule.Uses } else {
+            switch ($Rule.Application) {
+                Steam { @('Gaming') }
+                Spotify { @('Media','General') }
+            }
+        }
+        if ($Purpose -in $uses -or ($Rule.Application -in @('OneDrive','Teams') -and $Preset -eq 'Standard')) { return }
+        $names = switch ($Rule.Application) {
+            Epic { 'EpicGamesLauncher' }
+            GOG { 'GalaxyClient' }
+            default { $Rule.Application }
+        }
+        if ($Preset -ne 'Standard' -or @($apps | Where-Object Name -in @($names)).Count) {
+            return "Обнаружен запуск при входе. В профиле $Purpose проверьте, нужна ли эта программа сразу после входа."
+        }
+    }
+    if ($Rule.Id -in @('edge-background','chrome-background','edge-startup-boost')) {
+        $process = if ($Rule.Application -eq 'Edge') { 'msedge' } else { 'chrome' }
+        if (@($apps | Where-Object { $_.Name -eq $process -and $_.BackgroundOnly }).Count) {
+            return 'Процессы браузера замечены без окна. Если фоновые уведомления не нужны, можно сократить нагрузку.'
+        }
+    }
+    if ($Rule.Id -in @('edge-sleeping-tabs','edge-sleeping-tabs-5m','chrome-memory-saver') -and $pressure -and $Preset -in @('Lightweight','Legacy')) {
+        if ($Rule.Id -ne 'edge-sleeping-tabs-5m' -or $Preset -eq 'Legacy') { return 'Замер показывает давление на память. Рассмотрите освобождение памяти неактивных вкладок.' }
+    }
+    if ($Rule.Id -eq 'game-background-recording' -and $Purpose -eq 'Gaming') {
+        return 'Фоновая запись активна. Отключайте её отдельно, только если сохранение моментов не используется.'
+    }
+    if ($Rule.Experimental -and $Preset -eq 'Legacy') { return 'Системный HDD и наблюдаемый ввод-вывод подходят для сравнения после перезагрузки.' }
+    if ($Rule.Id -eq 'power-saver-battery' -and $Purpose -eq 'Media' -and $Diagnostics.ComputerType -eq 'Mobile') {
+        return 'Ноутбук работает от батареи. Проверьте, хватает ли производительности для просмотра.'
+    }
+    if ($Rule.Id -eq 'power-balanced' -and $Purpose -in @('General','Office') -and $Preset -ne 'Standard') {
+        return 'Обнаружена схема высокой производительности. Для повседневной нагрузки доступна сбалансированная.'
+    }
+    if ($Rule.Id -eq 'defender-scheduled-low-priority' -and $Preset -ne 'Standard' -and $Diagnostics.Metrics.CpuPercent -ge 55) {
+        return 'CPU заметно загружен. Плановые проверки можно оставить на низком приоритете.'
     }
 }

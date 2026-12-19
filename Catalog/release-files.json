@@ -1,16 +1,18 @@
 {
-  "Version": "0.1.0-alpha.4",
+  "Version": "0.1.0-alpha.5",
   "Files": {
-    "Launcher.ps1": "b03bc43b9c4a9217057ff5716107c400ad6e9b815e3e350028a08fdc9f13d94b",
+    "Launcher.ps1": "1be55788cbf63fed9f798dbae4cd5d60194e221e77426dcf1df2dc2c58c1537e",
     "Catalog/apps.json": "c66175f1abcd843cfb14463504956b14ab4e7533812cbd7694b2dc25b9507602",
-    "YehorSetup.ps1": "e601bfe22aa41f6a8be599e97fb61f9c8a1914cb25fd350d9e16c6bcf1819485",
-    "Restore-YehorSetup.ps1": "a91c3bfab8cc00323aada6ad8286745ddab0e7236df7bb237ed6a18c7136df32",
+    "YehorSetup.ps1": "fd9d20779db67c5b4089174f4ecb61cc57b1b43808de2d3a69dd23fd74b4abd4",
+    "Restore-YehorSetup.ps1": "e3f99cfa8af9639d34a29a2da1e18b126536bba63d335edfb9c29764b280469e",
     "Setup/Platform.ps1": "9d9643184237c85fdc1d208bb93252c8e0b5be14e1d0fc2c3798485a04ff2c91",
-    "Setup/Adapters.ps1": "09eaa950543b02d4095888a2ae9cc42aa192e9b8b4cd80eb20ccff0cd7ad4247",
-    "Setup/Engine.ps1": "384307f222cadc1ece9f2091e12ec25912755d32296f3c67e43a8ffd2ba6ab68",
-    "Setup/Catalog.ps1": "776472ee3d4022ba53a9c04fd46a7da72fad55ff2f6a3cbeed47972154a33026",
-    "Setup/Diagnostics.ps1": "639574214a93cd0f1125ed91e674d8e4bccfe1ba3963cd9c4e565c4877a74315",
-    "Setup/Console.ps1": "512b8006ee4b1605a82417995f05cd96201917a7771cebc9502cb33b9db22df9",
-    "Setup/Reports.ps1": "cdfb30e2b73412391cc03716214662b256e45ac0f8184dca8bf61afd81cdebff"
+    "Setup/Adapters.ps1": "67ffd5c5d604b067830060b3e3003e003c7d92c33c41fbf28d75dfd752f35766",
+    "Setup/Engine.ps1": "5804d878e733b6d2231f3978f456c5d50ca26b25521b07406cbd05fb17aa900e",
+    "Setup/Catalog.ps1": "b2f148a85e3d4f7e4e25fb8602bf6955a14041c89397a8bcbf202f4468b19346",
+    "Setup/Diagnostics.ps1": "78faf265dcd0a5b95a977632250a1af0ba1e56fc7a73975e8ddd0b62fe81a2c5",
+    "Setup/Console.ps1": "f28097f28e6ef88a777dd572bac6db4a9bf07f31c92da420e5d74fed5828b681",
+    "Setup/Reports.ps1": "8d76dda1c296ee7e95bdee753cfbdb8fa4a65c19f6f46f86d177b6f0f5a453dd",
+    "Setup/Startup.ps1": "2307a4d4fadcf94c8482d5fe27a4abe98dfc2773d597fffc76602731f5a245b3",
+    "Setup/Maintenance.ps1": "2380661b22be68a6b7e29ff85720ceb6284f28b07bbb505fb2d221d987f5e9d0"
   }
 }

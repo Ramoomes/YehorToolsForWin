@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
-    [ValidateSet('Interactive', 'Diagnose', 'DeepDiagnose', 'Plan', 'Apply', 'Restore', 'Export', 'Send', 'CheckUpdate', 'Baseline', 'Compare', 'History', 'SelfTest')]
+    [ValidateSet('Interactive', 'Diagnose', 'DeepDiagnose', 'Plan', 'Apply', 'Restore', 'Export', 'Send', 'CheckUpdate', 'Baseline', 'Compare', 'History', 'Maintenance', 'SelfTest')]
     [string]$Mode = 'Interactive',
     [ValidateSet('Auto', 'Standard', 'Lightweight', 'Legacy', 'Custom')]
     [string]$Preset = 'Auto',
@@ -10,6 +10,11 @@ param(
     [string[]]$Include,
     [string[]]$Exclude,
     [switch]$Approve,
+    [switch]$RestoreAll,
+    [ValidateSet('Preview','Analyze','Optimize','TempList','RecycleTemp','GamingSettings')][string]$MaintenanceAction = 'Preview',
+    [ValidatePattern('^[A-Za-z]$')][string]$DriveLetter,
+    [string]$TempName,
+    [switch]$ApproveMaintenance,
     [switch]$AllowConditional,
     [switch]$Consent,
     [string]$StateRoot,
@@ -23,7 +28,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-foreach ($module in @('Platform', 'Adapters', 'Engine', 'Catalog', 'Diagnostics', 'Console', 'Reports')) {
+foreach ($module in @('Platform', 'Adapters', 'Startup', 'Engine', 'Catalog', 'Diagnostics', 'Console', 'Reports', 'Maintenance')) {
     . (Join-Path $PSScriptRoot "Setup/$module.ps1")
 }
 if (-not $GatewayUri.IsAbsoluteUri -or $GatewayUri.Scheme -ne 'https' -or -not $GatewayUri.Host -or
@@ -82,7 +87,29 @@ if (-not $StateRoot) { $StateRoot = Join-Path $env:LOCALAPPDATA 'YehorToolsForWi
 $state = [IO.Path]::GetFullPath($StateRoot)
 if ($Mode -eq 'History') { Get-YtfHistory $state (Get-YtfOwner); return }
 if ($Mode -eq 'Restore') {
-    Invoke-YtfRestore $platform $state (Get-YtfOwner) (New-YtfAdapter) $TransactionId $RuleId
+    $owner = Get-YtfOwner
+    $adapter = New-YtfAdapter
+    if ($RestoreAll) {
+        if ($TransactionId -or $RuleId) { throw 'Комплексный откат запускается без выбора отдельной настройки.' }
+        Invoke-YtfRestoreAll $platform $state $owner $adapter
+    } else { Invoke-YtfRestore $platform $state $owner $adapter $TransactionId $RuleId }
+    return
+}
+if ($Mode -eq 'Maintenance') {
+    $temp = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp'
+    switch ($MaintenanceAction) {
+        GamingSettings { Start-Process 'ms-settings:gaming-gamemode'; return }
+        TempList { Get-YtfTempCandidates $temp; return }
+        RecycleTemp {
+            if (-not $ApproveMaintenance -or -not $TempName) { throw 'Укажите ровно один файл из TempList и -ApproveMaintenance.' }
+            Move-YtfTempToRecycleBin $temp $TempName
+            return
+        }
+    }
+    if (-not $DriveLetter) { throw 'Укажите букву диска без двоеточия.' }
+    if ($MaintenanceAction -eq 'Preview') { Get-YtfVolumePlan $DriveLetter[0]; return }
+    if ($MaintenanceAction -eq 'Optimize' -and -not $ApproveMaintenance) { throw 'Для обслуживания нужен -ApproveMaintenance. Откат недоступен.' }
+    Invoke-YtfVolumeMaintenance $DriveLetter[0] -Analyze:($MaintenanceAction -eq 'Analyze')
     return
 }
 if ($Mode -eq 'Diagnose') { Get-YtfDiagnostics $platform; return }
@@ -102,7 +129,7 @@ if (-not $PSBoundParameters.ContainsKey('Purpose')) { $Purpose = $preference.Pur
 $configuredPreset = $Preset
 
 $diagnostics = $null
-if ($Preset -eq 'Auto' -or $Mode -eq 'Interactive') { $diagnostics = Get-YtfDiagnostics $platform }
+$diagnostics = Get-YtfDiagnostics $platform $Purpose
 if ($Preset -eq 'Auto') { $Preset = $diagnostics.Recommendation.Preset }
 $known = @((Get-YtfRules).Id)
 foreach ($id in @($Include) + @($Exclude)) { if ($id -and $id -notin $known) { throw "Неизвестная настройка: $id" } }
@@ -135,7 +162,8 @@ while ($true) {
     Write-Host '[1] Настройки  [2] Пресет и назначение  [3] Диагностика'
     Write-Host '[4] Восстановление  [5] Последний отчёт  [6] Проверить версию'
     Write-Host '[7] Сохранить базовый замер  [8] Сравнить с базовым замером'
-    Write-Host '[9] Расширенная диагностика  [К] Каталог  [И] История  [0] Назад'
+    Write-Host '[9] Расширенная диагностика  [К] Каталог  [И] История'
+    Write-Host '[М] Обслуживание  [0] Назад'
     try {
         switch (Read-Host 'Выбор') {
             '1' {
@@ -163,6 +191,8 @@ while ($true) {
                 }
                 $target = Read-Host 'General — обычное / Media — интернет и видео / Office — офис / Gaming — игры'
                 if ($target -in @('General','Media','Office','Gaming')) { $Purpose = $target }
+                $diagnostics.Recommendation = Get-YtfRecommendation $diagnostics $Purpose
+                if ($configuredPreset -eq 'Auto') { $Preset = $diagnostics.Recommendation.Preset }
                 Save-YtfPreferences $state $configuredPreset $Purpose
                 switch ($Purpose) {
                     Media { Write-Host 'Аппаратное декодирование видео и звук сохраняются. Проверьте одинаковое видео до и после.' }
@@ -171,7 +201,8 @@ while ($true) {
                 }
             }
             '3' {
-                $diagnostics = Get-YtfDiagnostics $platform
+                $diagnostics = Get-YtfDiagnostics $platform $Purpose
+                if ($configuredPreset -eq 'Auto') { $Preset = $diagnostics.Recommendation.Preset }
                 Show-YtfDiagnostics $diagnostics
                 if ((Read-Host 'Введите 1, чтобы сохранить подробную диагностику локально') -eq '1') {
                     $null = [IO.Directory]::CreateDirectory($state)
@@ -185,7 +216,13 @@ while ($true) {
                 $history = @(Get-YtfHistory $state $owner | Where-Object Status -ne 'restored')
                 if (-not $history.Count) { Write-Host 'Активных операций в журнале нет.'; break }
                 $history | Select-Object -Last 12 | Format-Table -AutoSize | Out-Host
-                $transaction = Read-Host 'ID операции или Enter для последней'
+                $transaction = Read-Host 'ID операции, * для всех или Enter для последней'
+                if ($transaction -eq '*') {
+                    if ((Read-Host 'Введите 1 для отката всех активных операций') -eq '1') {
+                        Invoke-YtfRestoreAll $platform $state $owner $adapter | Format-Table -AutoSize | Out-Host
+                    }
+                    break
+                }
                 if ($transaction -and $transaction -notmatch '^[a-f0-9]{32}$') { Write-Host 'Неверный ID.'; break }
                 $rule = Read-Host 'ID настройки или Enter для всей операции'
                 if ($rule -and $rule -notin $known) { Write-Host 'Неизвестная настройка.'; break }
@@ -230,6 +267,22 @@ while ($true) {
                     $path = Join-Path $state ('components-' + [guid]::NewGuid().ToString('N') + '.json')
                     Save-YtfJson $path $data
                     Write-Host "Отчёт: $path"
+                }
+            }
+            'м' {
+                Write-Host '[1] План обслуживания диска  [2] Анализ диска  [3] Список Temp  [4] Game Mode'
+                $choice = Read-Host 'Выбор'
+                if ($choice -eq '3') {
+                    & $PSCommandPath -Mode Maintenance -MaintenanceAction TempList | Format-Table -AutoSize | Out-Host
+                    break
+                }
+                if ($choice -eq '4') { & $PSCommandPath -Mode Maintenance -MaintenanceAction GamingSettings; break }
+                if ($choice -in @('1','2')) {
+                    $letter = Read-Host 'Буква тома'
+                    if ($letter -match '^[A-Za-z]$') {
+                        $operation = if ($choice -eq '2') { 'Analyze' } else { 'Preview' }
+                        & $PSCommandPath -Mode Maintenance -MaintenanceAction $operation -DriveLetter $letter | Format-List | Out-Host
+                    }
                 }
             }
             'и' { Get-YtfHistory $state (Get-YtfOwner) | Select-Object -Last 24 | Format-Table -AutoSize | Out-Host }

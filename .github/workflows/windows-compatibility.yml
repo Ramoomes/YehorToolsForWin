@@ -1,0 +1,29 @@
+name: Windows PowerShell 5.1 compatibility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime:
+          - { bits: 64, systemFolder: System32 }
+          - { bits: 32, systemFolder: SysWOW64 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1
+        shell: pwsh
+        env:
+          YTF_EXPECTED_BITS: ${{ matrix.runtime.bits }}
+          YTF_SYSTEM_FOLDER: ${{ matrix.runtime.systemFolder }}
+        run: |
+          $exe = Join-Path $env:WINDIR "$env:YTF_SYSTEM_FOLDER\WindowsPowerShell\v1.0\powershell.exe"
+          & $exe -NoLogo -NoProfile -NonInteractive -File .\Tests\windows-ci.ps1 -ExpectedBits $env:YTF_EXPECTED_BITS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

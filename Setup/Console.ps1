@@ -44,6 +44,17 @@ function Get-YtfPlanStatus($Item) {
         'service-has-dependents' { 'есть зависимые службы' }
         'no-healthy-system-hdd' { 'исправный системный HDD не подтверждён' }
         'no-search-io-evidence' { 'заметный ввод-вывод индексатора не обнаружен' }
+        'no-service-io-evidence' { 'нет подтверждённого чтения процесса службы' }
+        'service-shared-process' { 'нагрузка общего процесса не может быть отнесена к одной службе' }
+        'session-unavailable' { 'нужен интерактивный сеанс Windows' }
+        'unsupported-edition' { 'редакция Windows не поддерживается политикой' }
+        'policy-contract-unavailable' { 'точное имя параметра не подтверждено локальной ADMX' }
+        'requires-sleeping-tabs' { 'сначала включите политику спящих вкладок' }
+        'defender-unavailable' { 'параметр плановой проверки недоступен' }
+        'scheduled-candidate-unavailable' { 'не найдено ровно одно подходящее задание текущего пользователя' }
+        'scheduled-task-running' { 'задание выполняется' }
+        'startup-folder-unavailable' { 'папка автозагрузки недоступна или перенаправлена' }
+        'shortcut-unavailable-or-conflict' { 'ярлык отсутствует или обнаружен конфликт' }
         'not-on-battery' { 'работа от аккумулятора не подтверждена' }
         default { 'пропуск по совместимости' }
     }
@@ -57,7 +68,8 @@ function Show-YtfPlan($Plan) {
         Write-Host $group.Name
         foreach ($item in $group.Group) {
             $risk = if ($item.Rule.Risk -eq 'conditional') { 'по согласию' } else { 'низкий риск' }
-            Write-Host "  $($item.Rule.Name) [$risk; $(Get-YtfPlanStatus $item)]"
+            $level = if ($item.Rule.Access -eq 'Administrator') { 'администратор' } else { 'текущий пользователь' }
+            Write-Host "  $($item.Rule.Name) [$risk; $level; $(Get-YtfPlanStatus $item)]"
             Write-Host "  $($item.Rule.Benefit). $($item.Rule.Caveat)"
             if ($item.Reason) { Write-Host "  $($item.Reason)" }
         }
@@ -69,34 +81,48 @@ function Select-YtfPlan($Plan) {
     if (-not $rows.Count) { Show-YtfPlan $Plan; return }
     $selected = @{}
     for ($i = 0; $i -lt $rows.Count; $i++) { $selected[$i] = [bool]$rows[$i].Suggested }
+    $categories = @('Все', 'Рекомендованные', 'Выбранные') + @($rows | ForEach-Object { $_.Rule.Category } | Select-Object -Unique)
+    $filter = 0
     $position = 0
     try {
         if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { throw 'no-console' }
         while ($true) {
+            $category = $categories[$filter]
+            $visible = @(
+                for ($i = 0; $i -lt $rows.Count; $i++) {
+                    if ($filter -eq 0 -or ($filter -eq 1 -and $rows[$i].Recommended) -or
+                        ($filter -eq 2 -and $selected[$i]) -or ($filter -ge 3 -and $rows[$i].Rule.Category -eq $category)) { $i }
+                }
+            )
+            if ($position -ge $visible.Count) { $position = [Math]::Max(0, $visible.Count - 1) }
             Clear-Host
-            $pageSize = [Math]::Max(4, [Math]::Min(10, [Console]::WindowHeight - 11))
+            $pageSize = [Math]::Max(4, [Math]::Min(10, [Console]::WindowHeight - 12))
             $start = [int]([Math]::Floor($position / $pageSize) * $pageSize)
-            $end = [Math]::Min($rows.Count, $start + $pageSize)
+            $end = [Math]::Min($visible.Count, $start + $pageSize)
             $count = @($selected.Values | Where-Object { $_ }).Count
-            Write-Host "YehorSetup | доступно $($rows.Count) | выбрано $count | строки $($start + 1)–$end"
-            Write-Host ''
-            for ($i = $start; $i -lt $end; $i++) {
-                $cursor = if ($position -eq $i) { '>' } else { ' ' }
+            Write-Host "YehorSetup | $category | показано $($visible.Count) из $($rows.Count) | выбрано всего $count"
+            for ($line = $start; $line -lt $end; $line++) {
+                $i = $visible[$line]
+                $cursor = if ($position -eq $line) { '>' } else { ' ' }
                 $check = if ($selected[$i]) { 'x' } else { ' ' }
                 $risk = if ($rows[$i].Rule.Risk -eq 'conditional') { ' (согласие)' } else { '' }
-                $recommendation = if ($rows[$i].Recommended) { ' [проверить]' } else { '' }
+                $recommendation = if ($rows[$i].Recommended) { ' [рекомендуется]' } else { '' }
                 Write-Host "$cursor [$check] $($rows[$i].Rule.Category) | $($rows[$i].Rule.Name)$risk$recommendation"
             }
-            Write-Host ''
-            Write-Host $rows[$position].Rule.Caveat
-            if ($rows[$position].Reason) { Write-Host $rows[$position].Reason }
-            Write-Host '↑/↓ — строка   PgUp/PgDn — страница   Пробел — выбор   Enter — план   Esc — отмена'
+            if ($visible.Count) {
+                $activeRow = $rows[$visible[$position]]
+                $access = if ($activeRow.Rule.Access -eq 'Administrator') { 'Нужны права администратора.' } else { 'Текущий пользователь.' }
+                Write-Host "$access $($activeRow.Rule.Caveat)"
+                if ($activeRow.Reason) { Write-Host $activeRow.Reason }
+            } else { Write-Host 'В этом фильтре нет действий.' }
+            Write-Host 'Tab — фильтр  ↑/↓ и PgUp/PgDn — навигация  Пробел — выбор  Enter — полный план  Esc — отмена'
             switch ([Console]::ReadKey($true).Key) {
-                UpArrow { $position = ($position + $rows.Count - 1) % $rows.Count }
-                DownArrow { $position = ($position + 1) % $rows.Count }
+                Tab { $filter = ($filter + 1) % $categories.Count; $position = 0 }
+                UpArrow { if ($visible.Count) { $position = ($position + $visible.Count - 1) % $visible.Count } }
+                DownArrow { if ($visible.Count) { $position = ($position + 1) % $visible.Count } }
                 PageUp { $position = [Math]::Max(0, $position - $pageSize) }
-                PageDown { $position = [Math]::Min($rows.Count - 1, $position + $pageSize) }
-                Spacebar { $selected[$position] = -not $selected[$position] }
+                PageDown { $position = [Math]::Max(0, [Math]::Min($visible.Count - 1, $position + $pageSize)) }
+                Spacebar { if ($visible.Count) { $i = $visible[$position]; $selected[$i] = -not $selected[$i] } }
                 Enter {
                     for ($i = 0; $i -lt $rows.Count; $i++) { if ($selected[$i]) { $rows[$i] } }
                     return

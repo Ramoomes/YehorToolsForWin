@@ -56,23 +56,42 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
     }
 }
 
-function Get-YtfRecommendation($Data) {
+function Get-YtfRecommendation($Data, [string]$Purpose = 'General') {
     $reasons = @()
+    $score = 0
     $disks = @($Data.PhysicalDisks | Where-Object { $_.IsSystemDisk })
-    if ($disks.Count -eq 1 -and $disks[0].Media -eq 'HDD') { $reasons += 'Системный диск — HDD.' }
-    if ($null -ne $Data.Metrics.UsedRamMiB -and $Data.TotalRamMiB -gt 0) {
-        $free = $Data.TotalRamMiB - $Data.Metrics.UsedRamMiB
-        if ($free -lt 1024 -and $free / $Data.TotalRamMiB -lt 0.25) { $reasons += 'Во время замера мало свободной оперативной памяти.' }
+    $hdd = $disks.Count -eq 1 -and $disks[0].Media -eq 'HDD' -and $disks[0].Bus -ne 'NVMe'
+    if ($hdd) { $score++; $reasons += 'Системный накопитель — HDD.' }
+    elseif ($disks.Count -eq 1 -and $disks[0].Bus -eq 'NVMe') { $reasons += 'Системный накопитель — NVMe.' }
+    elseif ($disks.Count -eq 1 -and $disks[0].Media -eq 'SSD') { $reasons += 'Системный накопитель — SSD.' }
+    $threads = ($Data.Cpu | Measure-Object NumberOfLogicalProcessors -Sum -ErrorAction SilentlyContinue).Sum
+    if ($threads -gt 0 -and $threads -le 4) { $score++; $reasons += "До четырёх логических потоков CPU ($threads)." }
+    $free = if ($null -ne $Data.Metrics.AvailableRamMiB) { $Data.Metrics.AvailableRamMiB }
+        elseif ($null -ne $Data.Metrics.UsedRamMiB -and $Data.TotalRamMiB -gt 0) { $Data.TotalRamMiB - $Data.Metrics.UsedRamMiB }
+    $memoryPressure = ($Data.TotalRamMiB -gt 0 -and $null -ne $free -and $free -lt 1024 -and $free / $Data.TotalRamMiB -lt 0.25) -or
+        ($Data.Metrics.CommitLimitMiB -gt 0 -and $Data.Metrics.CommittedMiB / $Data.Metrics.CommitLimitMiB -ge 0.8)
+    if ($memoryPressure) { $score += 2; $reasons += 'Замер показал дефицит доступной памяти или высокий commit.' }
+    elseif ($Data.TotalRamMiB -gt 0 -and $Data.TotalRamMiB -le 4500) { $score++; $reasons += 'Доступно около 4 ГиБ ОЗУ или меньше.' }
+    if ($null -ne $Data.Metrics.CpuPercent -and $Data.Metrics.CpuPercent -ge 55) {
+        $score++; $reasons += 'Во время замера CPU был занят не менее чем на 55%.'
     }
-    if ($null -ne $Data.Metrics.CpuPercent -and $Data.Metrics.CpuPercent -ge 70) {
-        $reasons += 'Во время замера процессор был загружен.'
-    }
-    if ($Data.StartupAvailable -and $Data.Startup.Count -ge 10) { $reasons += 'Найдено не менее десяти записей автозагрузки.' }
+    if ($Data.StartupAvailable -and $Data.Startup.Count -ge 10) { $score++; $reasons += 'Найдено не менее десяти записей автозагрузки.' }
+    $storagePressure = $hdd -and $Data.Metrics.DiskBytesPerSecond -ge 3MB
+    if ($storagePressure) { $score++; $reasons += 'При замере заметна активность диска.' }
+    $diskWarning = @($disks | Where-Object Health -in @('Warning','Unhealthy')).Count -gt 0
+    if ($diskWarning) { $reasons += 'Диск сообщает о проблеме. Интенсивное обслуживание исключается.' }
+    if ($Data.ComputerType -eq 'Mobile') { $reasons += 'Обнаружен ноутбук. Рекомендации по питанию зависят от батареи.' }
     $preset = 'Standard'
-    if ($reasons.Count -ge 2) { $preset = 'Lightweight' }
-    if ($reasons.Count -ge 3 -and $disks.Count -eq 1 -and $disks[0].Media -eq 'HDD') { $preset = 'Legacy' }
-    if ($reasons.Count -eq 0) { $reasons += 'Текущий замер не выявил факторов для более агрессивного профиля.' }
-    [pscustomobject]@{ Preset = $preset; Reasons = $reasons }
+    if ($score -ge 2) { $preset = 'Lightweight' }
+    if ($score -ge 4 -and $hdd -and -not $diskWarning -and ($memoryPressure -or $storagePressure)) { $preset = 'Legacy' }
+    $work = switch ($Purpose) {
+        Office { 'Office сохраняет уведомления, синхронизацию и быстрый поиск.' }
+        Media { 'Media сохраняет воспроизведение и нужные для него приложения.' }
+        Gaming { 'Gaming сохраняет запуск игровых клиентов и отдельно рассматривает запись и оверлеи.' }
+        default { 'General учитывает текущие задачи без предположений о назначении отдельных программ.' }
+    }
+    if ($score -eq 0) { $reasons += 'Замер не показал достаточных признаков повышенной нагрузки.' }
+    [pscustomobject]@{ Preset = $preset; Reasons = $reasons + $work; Score = $score; Pressure = $memoryPressure; DiskWarning = $diskWarning }
 }
 
 function Get-YtfSystemPhysicalDisk([string]$SystemDrive) {
@@ -85,7 +104,7 @@ function Get-YtfSystemPhysicalDisk([string]$SystemDrive) {
     if ($match.Count -eq 1) { $match[0] }
 }
 
-function Get-YtfDiagnostics($Platform) {
+function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
     $problems = New-Object 'System.Collections.Generic.List[object]'
     Write-Progress -Activity 'Диагностика Windows' -Status 'Процессор, память, видеокарта' -PercentComplete 5
     try {
@@ -94,6 +113,10 @@ function Get-YtfDiagnostics($Platform) {
             Get-CimInstance Win32_Processor -OperationTimeoutSec 8 -ErrorAction Stop |
                 Select-Object Name, NumberOfCores, NumberOfLogicalProcessors
         } $problems)
+        $computerType = Get-YtfDiagnosticProbe 'computer-type' {
+            $computer = Get-CimInstance Win32_ComputerSystem -Property PCSystemType -OperationTimeoutSec 5 -ErrorAction Stop
+            switch ($computer.PCSystemType) { 1 { 'Desktop' }; 2 { 'Mobile' }; 3 { 'Workstation' }; default { 'Unknown' } }
+        } $problems
         $gpu = @(Get-YtfDiagnosticProbe 'gpu' {
             Get-CimInstance Win32_VideoController -OperationTimeoutSec 8 -ErrorAction Stop |
                 Select-Object Name, DriverVersion
@@ -176,10 +199,17 @@ function Get-YtfDiagnostics($Platform) {
         if (@($browserBackground | Where-Object BackgroundOnly).Count) {
             $findings += New-YtfFinding 'browser-background' 'Найден браузер без видимого окна. Сверьте процессы после закрытия окон и проверьте фоновые разрешения.'
         }
+        if (@($browserBackground | Where-Object Overlay).Count) {
+            $findings += New-YtfFinding 'active-overlays' 'Обнаружены процессы игровых оверлеев. Сверьте FPS и задержки со своими обычными настройками.'
+        }
+        if ($metrics.PageInputPerSecond -ge 20 -and $metrics.AvailableRamMiB -lt 1024 -and $null -ne $metrics.AvailableRamMiB) {
+            $findings += New-YtfFinding 'low-available-ram' 'Доступной оперативной памяти мало, а чтение страниц повышено. Проверьте рабочие наборы приложений.'
+        }
         $data = [pscustomobject]@{
             CapturedUtc = [DateTime]::UtcNow.ToString('o')
             Platform = $Platform
             Cpu = $cpu
+            ComputerType = $computerType
             Gpu = $gpu
             TotalRamMiB = if ($os.TotalVisibleMemorySize -gt 0) { [Math]::Round($os.TotalVisibleMemorySize / 1024) }
             Volumes = $volumes
@@ -197,7 +227,7 @@ function Get-YtfDiagnostics($Platform) {
             Advice = @($findings | ForEach-Object Message)
             ProbeErrors = $problems.ToArray()
         }
-        $data | Add-Member -NotePropertyName Recommendation -NotePropertyValue (Get-YtfRecommendation $data)
+        $data | Add-Member -NotePropertyName Recommendation -NotePropertyValue (Get-YtfRecommendation $data $Purpose)
         return $data
     } finally { Write-Progress -Activity 'Диагностика Windows' -Completed }
 }
@@ -311,12 +341,13 @@ function Get-YtfPressureFindings($Metrics) {
 }
 
 function Get-YtfBackgroundApps {
-    foreach ($name in @('msedge', 'chrome', 'steam', 'Spotify')) {
+    $overlays = @('GameBar','GameBarFTServer','NVIDIA Share','NVIDIA Overlay','RTSS')
+    foreach ($name in @('msedge','chrome','steam','Spotify','Discord','Teams','ms-teams','OneDrive','EpicGamesLauncher','GalaxyClient') + $overlays) {
         $processes = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
         if (-not $processes.Count) { continue }
         $withWindow = @($processes | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero }).Count
         [pscustomobject]@{
-            Name = $name; Processes = $processes.Count
+            Name = $name; Processes = $processes.Count; Overlay = ($name -in $overlays)
             BackgroundOnly = ($withWindow -eq 0 -and $name -in @('msedge', 'chrome'))
             WorkingSetMiB = [Math]::Round(($processes | Measure-Object WorkingSet64 -Sum).Sum / 1MB)
         }

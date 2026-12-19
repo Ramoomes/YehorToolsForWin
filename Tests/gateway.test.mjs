@@ -91,7 +91,9 @@ async function withDatabase(t) {
   const { readFileSync } = await import("node:fs");
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
-  sqlite.exec(readFileSync(new URL("../Gateway/migrations/0001_setup_reports.sql", import.meta.url), "utf8"));
+  for (const name of ["0001_setup_reports.sql", "0002_setup_retry.sql"]) {
+    sqlite.exec(readFileSync(new URL("../Gateway/migrations/" + name, import.meta.url), "utf8"));
+  }
   const db = {
     prepare(sql) {
       const statement = sqlite.prepare(sql);
@@ -205,4 +207,65 @@ test("Alpha 4 only accepts its operations from its pinned release", async (t) =>
   const row = await settings.SETUP_DB.prepare("SELECT payload FROM setup_reports WHERE id = ?").bind(next.id).first();
   assert.equal(JSON.parse(row.payload).operations[0].id, "search-manual-hdd");
   assert.ok(!row.payload.includes("local-only"));
+});
+
+const alpha5Ref = "e".repeat(40);
+const alpha5 = { ...alpha4, RELEASE_REF: alpha5Ref, RELEASE_VERSION: "0.1.0-alpha.5", ALPHA4_RELEASE_REF: alpha4Ref };
+
+test("Alpha 5 serves an immutable package alongside Alpha 2 through 4", async (t) => {
+  const seen = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    seen.push(new URL(url));
+    return Response.json({ type: "file", encoding: "base64", size: 3, content: "YWJj" });
+  });
+  for (const [path, revision, count] of [
+    ["/bundle", ref, 2], ["/bundle-alpha3", alpha3Ref, 10], ["/bundle-alpha4", alpha4Ref, 11], ["/bundle-alpha5", alpha5Ref, 13],
+  ]) {
+    seen.length = 0;
+    const response = await worker.fetch(get(path), alpha5);
+    assert.equal(response.status, 200);
+    const bundle = await response.json();
+    assert.equal(bundle.revision, revision);
+    assert.equal(Object.keys(bundle.files).length, count);
+    assert.ok(seen.every(url => url.searchParams.get("ref") === revision));
+    assert.equal(Boolean(bundle.files["Setup/Maintenance.ps1"]), count === 13);
+  }
+  assert.equal((await worker.fetch(get("/bundle-alpha5"), alpha4)).status, 503);
+});
+
+test("Alpha 5 preserves old envelopes and rejects mismatched or private fields", async (t) => {
+  const env = { ...await withDatabase(t), ...alpha5 };
+  const report = {
+    ...setupReport, revision: alpha5Ref, version: alpha5.RELEASE_VERSION, id: "72345678-1234-1234-1234-123456789abc",
+    operations: [{ id: "folder-startup-steam", status: "applied", code: "verified", path: "local-secret" }],
+  };
+  assert.equal((await worker.fetch(postSetup(report), env)).status, 202);
+  assert.equal((await worker.fetch(postSetup(report), env)).status, 200);
+  assert.equal((await worker.fetch(postSetup({ ...report, version: alpha4.RELEASE_VERSION, revision: alpha4Ref }), env)).status, 400);
+  assert.equal((await worker.fetch(postSetup(setupReport), env)).status, 202);
+  const row = await env.SETUP_DB.prepare("SELECT payload FROM setup_reports WHERE id = ?").bind(report.id).first();
+  assert.ok(!row.payload.includes("local-secret"));
+});
+
+test("GitHub 429 retries after the deadline, while an accepted issue is sent once", async (t) => {
+  const env = { ...await withDatabase(t), ...alpha5, SETUP_EXPORT_ENABLED: "1" };
+  await worker.fetch(postSetup(), env);
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return calls === 1 ? new Response(null, { status: 429, headers: { "Retry-After": "1200" } }) :
+      Response.json({ number: 42 }, { status: 201 });
+  });
+  await worker.scheduled(null, env);
+  await worker.scheduled(null, env);
+  assert.equal(calls, 1);
+  const row = await env.SETUP_DB.prepare("SELECT state, attempts, next_attempt_at FROM setup_reports").first();
+  assert.equal(row.state, "queued");
+  assert.equal(row.attempts, 1);
+  assert.ok(row.next_attempt_at > Date.now() / 1000 + 1000);
+  await env.SETUP_DB.prepare("UPDATE setup_reports SET next_attempt_at = 0").run();
+  await Promise.all([worker.scheduled(null, env), worker.scheduled(null, env)]);
+  assert.equal(calls, 2);
+  const delivered = await env.SETUP_DB.prepare("SELECT state, issue FROM setup_reports").first();
+  assert.deepEqual({ ...delivered }, { state: "delivered", issue: 42 });
 });

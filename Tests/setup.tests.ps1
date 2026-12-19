@@ -59,7 +59,7 @@ $adapter = @{
 $fake['game-background-recording'] = [pscustomobject]@{ KeyExists = $true; Exists = $true; Value = 1; Kind = 'DWord' }
 $fake['window-animation'] = [pscustomobject]@{ KeyExists = $true; Exists = $true; Value = '1'; Kind = 'String' }
 $legacy = @(New-YtfPlan $x64 Legacy Gaming $adapter)
-Assert-Ytf ($legacy.Count -eq 13 -and @($legacy | Where-Object Suggested).Count -eq 3) 'Legacy proposes only reversible low-risk settings'
+Assert-Ytf ($legacy.Count -ge 13 -and @($legacy | Where-Object Suggested).Count -eq 3) 'Legacy proposes only reversible low-risk settings'
 Assert-Ytf ($legacy[3].Status -eq 'ready' -and -not $legacy[3].Suggested) 'recording change is explicit'
 Assert-Ytf (@(New-YtfPlan $x86 Lightweight General $adapter | Where-Object Suggested).Count -eq 1) 'Lightweight on synthetic x86'
 Assert-Ytf (@(New-YtfPlan $x64 Standard General $adapter | Where-Object Suggested).Count -eq 0) 'Standard leaves preferences intact by default'
@@ -122,6 +122,7 @@ $data = [pscustomobject]@{
     StartupAvailable = $true; Startup = @()
 }
 Assert-Ytf ((Get-YtfRecommendation $data).Preset -eq 'Legacy') 'HDD and combined pressure suggest Legacy'
+$data.TotalRamMiB = 8192
 $data.Metrics.UsedRamMiB = 2000
 $data.Metrics.CpuPercent = 8
 Assert-Ytf ((Get-YtfRecommendation $data).Preset -eq 'Standard') 'HDD alone does not choose Legacy'

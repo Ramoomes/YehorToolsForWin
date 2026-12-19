@@ -2,14 +2,24 @@
     if ($null -eq $Snapshot -or $Snapshot.Exists -isnot [bool]) { return $false }
     if (-not $Snapshot.Exists) { return ($null -eq $Snapshot.Kind -and $null -eq $Snapshot.Value) }
     if ($Snapshot.Kind -cne $Rule.Kind) { return $false }
+    if ($Rule.Kind -in @('TaskEnabled','FolderEnabled')) {
+        return (($Snapshot.Value -is [int] -or $Snapshot.Value -is [long]) -and $Snapshot.Value -in @(0,1) -and
+            $Snapshot.Binding -is [string] -and $Snapshot.Binding -cmatch '^[0-9a-f]{64}$')
+    }
     if ($Rule.Kind -in @('PowerScheme','ServiceMode')) {
-        return ($Snapshot.Value -is [string] -and $Snapshot.Value -in @($Rule.StartingValue, $Rule.Target))
+        return ($Snapshot.Value -is [string] -and $Snapshot.Value -in (@($Rule.StartingValue) + @($Rule.Target)))
+    }
+    if ($Rule.Kind -eq 'MultiString') {
+        return ($Snapshot.Value -is [array] -and $Snapshot.Value.Count -eq $Rule.Target.Count -and
+            @($Snapshot.Value | Where-Object { $_ -isnot [string] -or $_ -cnotin $Rule.Target }).Count -eq 0 -and
+            @($Snapshot.Value | Select-Object -Unique).Count -eq $Rule.Target.Count)
     }
     if ($Rule.Kind -eq 'StartupCommand') {
         return ($Snapshot.Value -is [string] -and [bool](Get-YtfStartupExecutable $Rule $Snapshot.Value))
     }
     if ($Rule.Kind -eq 'String') { return ($Snapshot.Value -is [string] -and $Snapshot.Value -cmatch '^[01]$') }
-    return (($Snapshot.Value -is [int] -or $Snapshot.Value -is [long]) -and $Snapshot.Value -in @(0, 1))
+    $accepted = if ($Rule.AllowedValues) { $Rule.AllowedValues } else { @(0, 1) }
+    return (($Snapshot.Value -is [int] -or $Snapshot.Value -is [long]) -and $Snapshot.Value -in $accepted)
 }
 
 function Test-YtfOriginal($Rule, $Snapshot) {
@@ -17,14 +27,21 @@ function Test-YtfOriginal($Rule, $Snapshot) {
     switch ($Rule.Provider) {
         MachineRegistry { return (-not $Snapshot.Exists) }
         Startup { return $Snapshot.Exists }
-        { $_ -in @('Power','Service') } { return ($Snapshot.Exists -and $Snapshot.Value -ceq $Rule.StartingValue) }
+        { $_ -in @('Task','StartupFolder') } { return ($Snapshot.Exists -and $Snapshot.Value -eq 1) }
+        { $_ -in @('Power','Service','Defender') } { return ($Snapshot.Exists -and $Snapshot.Value -cin @($Rule.StartingValue)) }
         default { return $true }
     }
 }
 
 function Test-YtfSameState($Left, $Right) {
     if ($null -eq $Left -or $null -eq $Right) { return $false }
-    return ($Left.Exists -eq $Right.Exists -and $Left.Kind -ceq $Right.Kind -and $Left.Value -ceq $Right.Value)
+    if ($Left.Exists -ne $Right.Exists -or $Left.Kind -cne $Right.Kind) { return $false }
+    if ($Left.Kind -in @('TaskEnabled','FolderEnabled') -and $Left.Binding -cne $Right.Binding) { return $false }
+    if ($Left.Kind -eq 'MultiString') {
+        return ($Left.Value.Count -eq $Right.Value.Count -and
+            [string]::Join([char]31, [string[]]$Left.Value) -ceq [string]::Join([char]31, [string[]]$Right.Value))
+    }
+    return ($Left.Value -ceq $Right.Value)
 }
 
 function Save-YtfJson([string]$Path, $Value, [long]$MaxBytes = [long]::MaxValue) {
@@ -128,7 +145,7 @@ function Read-YtfJournal([string]$State, [string]$Owner) {
             if ($entry.Id -isnot [string] -or -not $rules.ContainsKey($entry.Id) -or $seen.ContainsKey($entry.Id)) { throw 'invalid-rule' }
             $seen[$entry.Id] = $true
             $rule = Resolve-YtfJournalRule $rules[$entry.Id] $entry
-            $target = Get-YtfTarget $rule
+            $target = Get-YtfTarget $rule $entry.Before
             if ($entry.Status -notin @('pending', 'applied', 'restored') -or
                 -not (Test-YtfOriginal $rule $entry.Before) -or -not (Test-YtfSnapshot $rule $entry.After) -or
                 -not (Test-YtfSameState $entry.After $target)) {
@@ -183,7 +200,7 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
                 [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'read-failed' }
                 continue
             }
-            $target = Get-YtfTarget $rule
+            $target = Get-YtfTarget $rule $current
             if ((Get-YtfCurrentStatus $rule $current $target) -ne 'ready' -or -not (Test-YtfOriginal $rule $current) -or -not (Test-YtfSameState $current $item.Current)) {
                 [pscustomobject]@{ Id = $id; Status = 'skipped'; Code = 'changed-since-preview' }
                 continue
@@ -297,5 +314,15 @@ function Get-YtfHistory([string]$State, [string]$Owner) {
         foreach ($entry in $transaction.Entries) {
             [pscustomobject]@{ Transaction = $transaction.Id; StartedUtc = $transaction.StartedUtc; Rule = $entry.Id; Status = $entry.Status }
         }
+    }
+}
+
+function Invoke-YtfRestoreAll($Platform, [string]$State, [string]$Owner, $Adapter) {
+    $history = @(Get-YtfHistory $State $Owner | Where-Object Status -ne 'restored' | Select-Object -ExpandProperty Transaction -Unique)
+    [array]::Reverse($history)
+    foreach ($transaction in $history) {
+        $results = @(Invoke-YtfRestore $Platform $State $Owner $Adapter $transaction)
+        $results
+        if (@($results | Where-Object Status -eq 'blocked').Count) { return }
     }
 }

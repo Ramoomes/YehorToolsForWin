@@ -10,6 +10,12 @@ const alpha3Files = [
 const alpha3Version = "0.1.0-alpha.3";
 const alpha4Version = "0.1.0-alpha.4";
 const alpha4Files = [...alpha3Files, "Setup/Adapters.ps1"];
+const alpha5Version = "0.1.0-alpha.5";
+const releases = [
+  [alpha5Version, "/bundle-alpha5", [...alpha4Files, "Setup/Startup.ps1", "Setup/Maintenance.ps1"], null],
+  [alpha4Version, "/bundle-alpha4", alpha4Files, "ALPHA4_RELEASE_REF"],
+  [alpha3Version, "/bundle-alpha3", alpha3Files, "ALPHA3_RELEASE_REF"],
+];
 const expectedRef = /^[a-f0-9]{40}$/;
 const appIds = new Set(["7zip", "sumatra", "notepadpp", "core"]);
 const actions = new Set(["install", "launch", "session"]);
@@ -95,33 +101,31 @@ export default {
   async fetch(request,env) {
     const path=new URL(request.url).pathname;
     const ready=Boolean(env.GITHUB_TOKEN && expectedRef.test(env.RELEASE_REF||""));
-    const alpha3=ready && env.RELEASE_VERSION===alpha3Version;
-    const alpha4=ready && env.RELEASE_VERSION===alpha4Version;
-    const alpha3Ref=alpha3 ? env.RELEASE_REF : env.ALPHA3_RELEASE_REF;
-    const legacyRef=(alpha3 || alpha4) ? env.LEGACY_RELEASE_REF : env.RELEASE_REF;
+    const releaseIndex = releases.findIndex(([version]) => version === env.RELEASE_VERSION);
+    const activeReleases = releaseIndex < 0 ? [] : releases.slice(releaseIndex);
+    const revisions = Object.fromEntries(activeReleases.map(([version, , , binding], i) =>
+      [version, i === 0 ? env.RELEASE_REF : env[binding]]));
+    const legacyRef = activeReleases.length ? env.LEGACY_RELEASE_REF : env.RELEASE_REF;
     if(request.method==="GET"&&path==="/") return json({service:"YehorToolsForWin",version:"0.1-alpha.2",status:"online",configured:Boolean(env.GITHUB_TOKEN),releaseReady:ready,reportLimiter:Boolean(env.REPORT_LIMITER)});
     if(!ready) return json({error:"release-not-configured"},503);
     try {
-      if(request.method==="GET"&&path==="/version") {
-        if(!alpha3 && !alpha4) return json({error:"setup-release-not-configured"},503);
+      if (request.method === "GET" && path === "/version") {
+        if (!activeReleases.length) return json({error:"setup-release-not-configured"},503);
         if (!(await limited(env,request,"version"))) return json({error:"rate-limit-or-disabled"},429);
-        return json({revision:env.RELEASE_REF,version:alpha4 ? alpha4Version : alpha3Version});
+        return json({revision:env.RELEASE_REF,version:env.RELEASE_VERSION});
       }
-      if(request.method==="GET" && (path==="/bundle-alpha3" || path==="/bundle-alpha4")) {
-        const wantsAlpha4 = path === "/bundle-alpha4";
-        const revision = wantsAlpha4 ? (alpha4 && env.RELEASE_REF) : ((alpha3 || alpha4) && alpha3Ref);
-        if(!expectedRef.test(revision || "")) return json({error:"setup-release-not-configured"},503);
+      const bundle = request.method === "GET" && releases.find(([, route]) => path === route);
+      if (bundle) {
+        const [version, , files] = bundle;
+        const revision = revisions[version];
+        if (!expectedRef.test(revision || "")) return json({error:"setup-release-not-configured"},503);
         if (!(await limited(env,request,path.slice(1)))) return json({error:"rate-limit-or-disabled"},429);
-        const files = wantsAlpha4 ? alpha4Files : alpha3Files;
         const entries = await Promise.all(files.map(async name => [name, await content({...env,RELEASE_REF:revision},name)]));
-        return json({revision,version:wantsAlpha4 ? alpha4Version : alpha3Version,files:Object.fromEntries(entries)});
+        return json({revision,version,files:Object.fromEntries(entries)});
       }
-      if(request.method==="POST"&&path==="/setup-report") {
-        if(!alpha3 && !alpha4) return json({error:"setup-release-not-configured"},503);
-        return await receiveSetupReport(request,env,{
-          limited,readSmall,json,
-          revisions: { [alpha3Version]: alpha3Ref, [alpha4Version]: alpha4 ? env.RELEASE_REF : null },
-        });
+      if (request.method === "POST" && path === "/setup-report") {
+        if (!activeReleases.length) return json({error:"setup-release-not-configured"},503);
+        return await receiveSetupReport(request,env,{limited,readSmall,json,revisions});
       }
       if(request.method==="GET"&&path==="/bootstrap.ps1") {
         if (!expectedRef.test(legacyRef||"")) return json({error:"legacy-not-configured"},503);

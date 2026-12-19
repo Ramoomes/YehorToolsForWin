@@ -19,8 +19,8 @@ function New-TestState([string]$Kind, $Value) {
 
 $rules = @{}
 Get-YtfRules | ForEach-Object { $rules[$_.Id] = $_ }
-Assert-Alpha4 ($rules.Count -eq 13) 'catalog has 13 unique rules'
-Assert-Alpha4 (@($rules.Values.Provider | Select-Object -Unique).Count -eq 5) 'catalog uses five adapter providers'
+Assert-Alpha4 ($rules.Count -ge 13) 'Alpha 4 rules remain available'
+Assert-Alpha4 (@($rules.Values.Provider | Select-Object -Unique).Count -ge 5) 'catalog uses five adapter providers'
 $steam = $rules['startup-steam']
 $valid = '"C:\Program Files (x86)\Steam\steam.exe" -silent'
 Assert-Alpha4 ((Get-YtfStartupExecutable $steam $valid) -ceq 'C:\Program Files (x86)\Steam\steam.exe') 'known command shape is recognized'

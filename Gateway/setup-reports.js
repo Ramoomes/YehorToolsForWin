@@ -3,6 +3,16 @@ const alpha4Operations = new Set([
   ...alpha3Operations, "edge-startup-boost", "edge-background", "chrome-background",
   "delivery-no-peers", "startup-steam", "startup-spotify", "power-balanced", "power-saver-battery", "search-manual-hdd",
 ]);
+const alpha5Operations = new Set([
+  ...alpha4Operations, "edge-sleeping-tabs", "edge-sleeping-tabs-5m", "chrome-memory-saver",
+  "delivery-background-cap", "windows-tips", "store-news-weather-background", "defender-scheduled-low-priority",
+  "ui-client-animation", "ui-tooltip-animation", "startup-discord", "startup-teams-classic", "startup-onedrive",
+  "startup-epic", "startup-gog", "sysmain-manual-hdd", "task-logon-steam", "task-logon-spotify", "task-logon-epic",
+  "folder-startup-steam", "folder-startup-spotify",
+]);
+const releases = new Map([
+  ["0.1.0-alpha.3", alpha3Operations], ["0.1.0-alpha.4", alpha4Operations], ["0.1.0-alpha.5", alpha5Operations],
+]);
 const statuses = {
   applied: new Set(["verified"]),
   skipped: new Set(["ineligible", "read-failed", "changed-since-preview", "already-set"]),
@@ -11,10 +21,10 @@ const statuses = {
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 export function sanitizeSetupReport(report, revision) {
-  const operations = report?.version === "0.1.0-alpha.4" ? alpha4Operations : alpha3Operations;
+  const operations = releases.get(report?.version);
   if (!report || report.consent !== true || typeof report.id !== "string" || !uuid.test(report.id) ||
       typeof revision !== "string" || !/^[a-f0-9]{40}$/.test(revision) || report.revision !== revision ||
-      !["0.1.0-alpha.3", "0.1.0-alpha.4"].includes(report.version) ||
+      !operations ||
       !["x64", "x86"].includes(report.arch) || report.build !== 19045 ||
       !Array.isArray(report.operations) || report.operations.length < 1 || report.operations.length > operations.size) {
     throw new Error("invalid-setup-report");
@@ -68,10 +78,11 @@ export async function pruneSetupReports(db) {
 
 export async function exportSetupReport(db, github) {
   const row = await db.prepare(
-    "UPDATE setup_reports SET state = 'sending' WHERE id = (SELECT id FROM setup_reports WHERE state = 'queued' ORDER BY created_at, id LIMIT 1) RETURNING id, payload",
+    "UPDATE setup_reports SET state = 'sending', attempts = attempts + 1 WHERE id = (SELECT id FROM setup_reports WHERE state = 'queued' AND next_attempt_at <= unixepoch() ORDER BY next_attempt_at, created_at, id LIMIT 1) RETURNING id, payload, attempts",
   ).first();
   if (!row) return;
   let issue = null;
+  let retrySeconds = null;
   try {
     // Claim before sending. A timeout can mean GitHub already saved the issue.
     const payload = JSON.parse(row.payload);
@@ -87,10 +98,21 @@ export async function exportSetupReport(db, github) {
     if (response.status === 201) {
       const data = await response.json();
       if (Number.isSafeInteger(data.number) && data.number > 0) issue = data.number;
+    } else if (response.status === 429 && row.attempts < 3) {
+      // A definite rejection can be retried. Unknown delivery and server errors still require review.
+      const header = response.headers.get("Retry-After") || "";
+      const seconds = /^\d+$/.test(header) ? Number(header) : (Date.parse(header) - Date.now()) / 1000;
+      if (!Number.isFinite(seconds)) retrySeconds = 900;
+      else if (seconds <= 86400) retrySeconds = Math.max(60, Math.ceil(seconds));
     }
   } catch {
     // The scheduled event never retries a claimed report automatically.
   }
-  await db.prepare("UPDATE setup_reports SET state = ?, issue = ? WHERE id = ? AND state = 'sending'")
-    .bind(issue ? "delivered" : "review", issue, row.id).run();
+  if (retrySeconds !== null) {
+    await db.prepare("UPDATE setup_reports SET state = 'queued', next_attempt_at = unixepoch() + ? WHERE id = ? AND state = 'sending'")
+      .bind(retrySeconds, row.id).run();
+  } else {
+    await db.prepare("UPDATE setup_reports SET state = ?, issue = ? WHERE id = ? AND state = 'sending'")
+      .bind(issue ? "delivered" : "review", issue, row.id).run();
+  }
 }
