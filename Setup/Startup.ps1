@@ -95,8 +95,12 @@ function Get-YtfShortcutSnapshot($Rule) {
     if ((Test-Path -LiteralPath $hold) -and -not (Test-YtfDirectoryChain $hold)) {
         return [pscustomobject]@{ Blocked = 'startup-folder-unavailable' }
     }
-    if ($Rule.Application -notin @('Steam','Spotify')) { throw 'unsupported-shortcut' }
-    $name = $Rule.Application + '.lnk'
+    $name = switch ($Rule.Application) {
+        Steam { 'Steam.lnk' }
+        Spotify { 'Spotify.lnk' }
+        Epic { 'Epic Games Launcher.lnk' }
+        default { throw 'unsupported-shortcut' }
+    }
     $active = Join-Path $startup $name
     $stored = Join-Path $hold $name
     $present = @(Get-Item -LiteralPath @($active,$stored) -Force -ErrorAction SilentlyContinue)

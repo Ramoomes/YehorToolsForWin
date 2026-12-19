@@ -15,6 +15,9 @@
     if ($Data.Metrics.CommitLimitMiB -gt 0) {
         Write-Host "Выделенная память: $($Data.Metrics.CommittedMiB) / $($Data.Metrics.CommitLimitMiB) МиБ"
     }
+    if ($Data.Metrics.PageFileUsedMiB -ge 0 -and $null -ne $Data.Metrics.PageFileUsedMiB) {
+        Write-Host "Использовано файла подкачки: $($Data.Metrics.PageFileUsedMiB) МиБ"
+    }
     Write-Host "Рекомендованный пресет: $($Data.Recommendation.Preset)"
     foreach ($message in @($Data.Recommendation.Reasons) + @($Data.Advice)) { Write-Host "  $message" }
     if ($Data.ProbeErrors.Count) { Write-Host "Часть данных недоступна. Недоступных замеров: $($Data.ProbeErrors.Count)." }
@@ -55,6 +58,8 @@ function Get-YtfPlanStatus($Item) {
         'scheduled-task-running' { 'задание выполняется' }
         'startup-folder-unavailable' { 'папка автозагрузки недоступна или перенаправлена' }
         'shortcut-unavailable-or-conflict' { 'ярлык отсутствует или обнаружен конфликт' }
+        'not-on-laptop-ac' { 'питание ноутбука от сети не подтверждено' }
+        'battery-unavailable' { 'аккумулятор не обнаружен' }
         'not-on-battery' { 'работа от аккумулятора не подтверждена' }
         default { 'пропуск по совместимости' }
     }
@@ -76,7 +81,7 @@ function Show-YtfPlan($Plan) {
     }
 }
 
-function Select-YtfPlan($Plan) {
+function Select-YtfPlan($Plan, [switch]$AllowCancel) {
     $rows = @($Plan | Where-Object { $_.Status -eq 'ready' -and $_.Relevant })
     if (-not $rows.Count) { Show-YtfPlan $Plan; return }
     $selected = @{}
@@ -127,12 +132,14 @@ function Select-YtfPlan($Plan) {
                     for ($i = 0; $i -lt $rows.Count; $i++) { if ($selected[$i]) { $rows[$i] } }
                     return
                 }
-                Escape { return }
+                Escape { if ($AllowCancel) { return 'cancelled' }; return }
             }
         }
     } catch {
         for ($i = 0; $i -lt $rows.Count; $i++) { Write-Host "$($i + 1). $($rows[$i].Rule.Category) | $($rows[$i].Rule.Name)" }
-        $numbers = (Read-Host 'Номера через запятую или Enter для отмены') -split '\s*,\s*'
+        $answer = Read-Host 'Номера через запятую, Enter без настроек, X для отмены'
+        if ($AllowCancel -and $answer -eq 'X') { return 'cancelled' }
+        $numbers = $answer -split '\s*,\s*'
         for ($i = 0; $i -lt $rows.Count; $i++) { if ([string]($i + 1) -in $numbers) { $rows[$i] } }
     }
 }
@@ -147,6 +154,9 @@ function Show-YtfRun($Report) {
             default { $operation.Status }
         }
         Write-Host "$($operation.Id): $status [$($operation.Code)]"
+    }
+    if ($Report.Details) {
+        foreach ($app in $Report.Details.Applications) { Write-Host "$($app.Id): $($app.Status) [$($app.Code)]" }
     }
     if ($Report.Metrics) {
         Write-Host 'Изменения показателей за время сеанса зависят от текущей нагрузки.'

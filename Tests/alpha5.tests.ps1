@@ -10,7 +10,7 @@ function Assert-Alpha5($Condition, [string]$Name) {
 }
 $catalog = @{}
 Get-YtfRules | ForEach-Object { $catalog[$_.Id] = $_ }
-Assert-Alpha5 ($catalog.Count -eq 33) '33 unique applied-rule IDs'
+Assert-Alpha5 (@($catalog.Values | Where-Object Introduced -ne 'Alpha6').Count -eq 33) '33 unique inherited applied-rule IDs'
 Assert-Alpha5 (@($catalog.Values.Provider | Select-Object -Unique).Count -eq 9) 'nine distinct providers'
 $legacy = Resolve-YtfJournalRule $catalog['edge-background'] ([pscustomobject]@{ Id = 'edge-background' })
 $corrected = Resolve-YtfJournalRule $catalog['edge-background'] ([pscustomobject]@{ Id = 'edge-background'; RuleRevision = 2 })

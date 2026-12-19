@@ -106,6 +106,14 @@ function Invoke-YtfPowerCfg([string[]]$Arguments) {
     return ($output -join ' ')
 }
 
+function Get-YtfBatteryState {
+    Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+    $state = [Windows.Forms.SystemInformation]::PowerStatus
+    if ($state.BatteryChargeStatus -eq 'Unknown' -or
+        $state.BatteryChargeStatus.HasFlag([Windows.Forms.BatteryChargeStatus]::NoSystemBattery)) { return 'Unknown' }
+    return [string]$state.PowerLineStatus
+}
+
 function Get-YtfPowerSnapshot($Rule) {
     $active = @(Get-YtfPowerIds (Invoke-YtfPowerCfg @('/getactivescheme')))
     if ($active.Count -ne 1) { throw 'powercfg-unrecognized-output' }
@@ -113,13 +121,10 @@ function Get-YtfPowerSnapshot($Rule) {
     $result = [pscustomobject]@{ KeyExists = $true; Exists = $true; Kind = 'PowerScheme'; Value = $active[0]; Eligibility = $null }
     if ($Rule.StartingValue -notin $schemes -or $Rule.Target -notin $schemes) { $result.Eligibility = 'scheme-unavailable' }
     elseif ($active[0] -notin @($Rule.StartingValue, $Rule.Target)) { $result.Eligibility = 'different-scheme' }
-    elseif ($Rule.BatteryOnly -and $active[0] -ne $Rule.Target) {
-        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
-        if ([Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -ne 'Offline' -or
-            [Windows.Forms.SystemInformation]::PowerStatus.BatteryChargeStatus.HasFlag([Windows.Forms.BatteryChargeStatus]::NoSystemBattery) -or
-            [Windows.Forms.SystemInformation]::PowerStatus.BatteryChargeStatus -eq 'Unknown') {
-            $result.Eligibility = 'not-on-battery'
-        }
+    elseif ($active[0] -ne $Rule.Target -and ($Rule.BatteryOnly -or $Rule.ExternalPowerOnly)) {
+        $power = Get-YtfBatteryState
+        if ($Rule.BatteryOnly -and $power -ne 'Offline') { $result.Eligibility = 'not-on-battery' }
+        if ($Rule.ExternalPowerOnly -and $power -ne 'Online') { $result.Eligibility = 'not-on-laptop-ac' }
     }
     return $result
 }
@@ -301,6 +306,9 @@ function Get-YtfAdapterState($Rule, [string]$View, [bool]$Admin, [bool]$MachineA
             elseif ($blocked) { $state | Add-Member -NotePropertyName Eligibility -NotePropertyValue $blocked }
             if ($Rule.Application -and (Get-YtfBrowserMajor $Rule.Application) -lt $Rule.MinVersion) {
                 $state | Add-Member -NotePropertyName Eligibility -NotePropertyValue 'application-unavailable' -Force
+            }
+            if ($Rule.RequireBattery -and (Get-YtfBatteryState) -notin 'Online','Offline') {
+                $state | Add-Member -NotePropertyName Eligibility -NotePropertyValue 'battery-unavailable' -Force
             }
             $user = Get-YtfRegistrySnapshot CurrentUser $Rule.Key $Rule.ValueName $View
             if ($user.Exists) { $state | Add-Member -NotePropertyName Blocked -NotePropertyValue 'managed' -Force }

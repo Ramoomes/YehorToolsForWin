@@ -15,6 +15,9 @@ param(
     [ValidatePattern('^[A-Za-z]$')][string]$DriveLetter,
     [string]$TempName,
     [switch]$ApproveMaintenance,
+    [switch]$ComponentHealth,
+    [switch]$ShowSummary,
+    [ValidateSet('Home','Recovery','Preferences')][string]$StartPage = 'Home',
     [switch]$AllowConditional,
     [switch]$Consent,
     [string]$StateRoot,
@@ -112,8 +115,13 @@ if ($Mode -eq 'Maintenance') {
     Invoke-YtfVolumeMaintenance $DriveLetter[0] -Analyze:($MaintenanceAction -eq 'Analyze')
     return
 }
-if ($Mode -eq 'Diagnose') { Get-YtfDiagnostics $platform; return }
-if ($Mode -eq 'DeepDiagnose') { Get-YtfExtendedDiagnostics $platform; return }
+if ($Mode -eq 'Diagnose') {
+    $quick = Get-YtfDiagnostics $platform $Purpose
+    if ($ShowSummary) { Show-YtfDiagnostics $quick }
+    else { $quick }
+    return
+}
+if ($Mode -eq 'DeepDiagnose') { Get-YtfExtendedDiagnostics $platform -ComponentHealth:$ComponentHealth; return }
 if ($Mode -in @('Baseline', 'Compare')) {
     $problems = New-Object 'System.Collections.Generic.List[object]'
     $metrics = Get-YtfMetrics $problems -Samples $Samples
@@ -165,7 +173,13 @@ while ($true) {
     Write-Host '[9] Расширенная диагностика  [К] Каталог  [И] История'
     Write-Host '[М] Обслуживание  [0] Назад'
     try {
-        switch (Read-Host 'Выбор') {
+        $menuChoice = switch ($StartPage) {
+            Recovery { '4' }
+            Preferences { '2' }
+            default { Read-Host 'Выбор' }
+        }
+        $StartPage = 'Home'
+        switch ($menuChoice) {
             '1' {
                 $plan = @(New-YtfPlan $platform $Preset $Purpose $adapter $diagnostics)
                 $selection = @(Select-YtfPlan $plan)

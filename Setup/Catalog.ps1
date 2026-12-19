@@ -67,6 +67,7 @@
         @{ Id = 'chrome-background'; Application = 'Chrome'; ValueName = 'BackgroundModeEnabled'; MinVersion = 19; Name = 'Chrome: отключить фоновый режим'; Benefit = 'Останавливает поддержку фонового режима браузера после закрытия окон'; Caveat = 'Фоновые уведомления и расширения могут перестать работать после закрытия браузера.' }
         @{ Id = 'edge-sleeping-tabs'; Application = 'Edge'; ValueName = 'SleepingTabsEnabled'; MinVersion = 88; Target = 1; Name = 'Edge: включить спящие вкладки'; Benefit = 'Снижает нагрузку от неактивных вкладок'; Caveat = 'Настройка браузера будет управляться политикой. Звук и видео учитываются браузером.' }
         @{ Id = 'edge-sleeping-tabs-5m'; Application = 'Edge'; ValueName = 'SleepingTabsTimeout'; MinVersion = 88; Target = 300; AllowedValues = @(300); RequiredPolicy = 'SleepingTabsEnabled'; Name = 'Edge: усыплять вкладки через 5 минут'; Benefit = 'Раньше освобождает ресурсы без закрытия браузера'; Caveat = 'Требует уже включённой политики спящих вкладок. Пауза может мешать сайтам с длительной фоновой работой.' }
+        @{ Id = 'edge-energy-saver'; Introduced = 'Alpha6'; Application = 'Edge'; ValueName = 'BatterySaverModeAvailability'; MinVersion = 160; Target = 1; RequireBattery = $true; Name = 'Edge: экономия энергии при низком заряде'; Benefit = 'Сокращает работу фоновых вкладок, когда аккумулятор разряжается'; Caveat = 'Анимация или видео могут быть менее плавными при низком заряде.' }
         @{ Id = 'chrome-memory-saver'; Application = 'Chrome'; ValueName = 'HighEfficiencyModeEnabled'; MinVersion = 108; Target = 1; Name = 'Chrome: включить экономию памяти'; Benefit = 'Chrome освобождает память неактивных вкладок'; Caveat = 'Отброшенные вкладки могут загружаться заново при возвращении.' }
     )
     foreach ($policy in $browserPolicies) {
@@ -151,6 +152,32 @@
         Caveat = 'Сами подсказки остаются доступны.'
         Verification = 'Перечитать значение SPI_GETTOOLTIPANIMATION'
     }
+    foreach ($effect in @(
+        @{ Id = 'ui-menu-animation'; Name = 'Убрать анимацию меню Win32'; Query = 0x1002; Set = 0x1003; Benefit = 'Убирает задержку анимации при открытии меню'; Profiles = @('Lightweight','Legacy') }
+        @{ Id = 'ui-combo-animation'; Name = 'Убрать анимацию раскрывающихся списков'; Query = 0x1004; Set = 0x1005; Benefit = 'Убирает эффект раскрытия списков Win32'; Profiles = @('Legacy') }
+        @{ Id = 'ui-list-smooth-scroll'; Name = 'Убрать плавный переход в списках Win32'; Query = 0x1006; Set = 0x1007; Benefit = 'Показывает новую позицию списка сразу'; Profiles = @('Legacy') }
+    )) {
+        $effect.Introduced = 'Alpha6'
+        $effect.Provider = 'Visual'
+        $effect.Kind = 'VisualFlag'
+        $effect.Dependencies = 'Интерактивный сеанс Windows и штатная функция SystemParametersInfo'
+        $effect.Caveat = 'Меняется только визуальный переход в приложениях, которые учитывают параметр Windows.'
+        $effect.Verification = 'Перечитать исходное значение через SystemParametersInfo'
+        $effect.Recovery = 'Вернуть сохранённое значение через SystemParametersInfo'
+        $rules += $effect
+    }
+    $rules += @{
+        Id = 'windows-consumer-experiences'; Introduced = 'Alpha6'; Name = 'Windows: отключить предложения потребительских приложений'
+        Category = 'Рекомендации Windows'; Provider = 'MachineRegistry'; Access = 'Administrator'; Risk = 'conditional'
+        Key = 'SOFTWARE\Policies\Microsoft\Windows\CloudContent'; ValueName = 'DisableWindowsConsumerFeatures'; Kind = 'DWord'
+        Target = 1; PolicyFile = 'CloudContent.admx'; PolicyName = 'DisableWindowsConsumerFeatures'
+        MdmArea = 'Experience'; MdmValue = 'AllowWindowsConsumerFeatures'
+        Editions = @('Enterprise','EnterpriseN','EnterpriseS','Education','EducationN','IoTEnterprise','IoTEnterpriseS')
+        Profiles = @(); Benefit = 'Ограничивает предлагаемые потребительские приложения в новых профилях'
+        Caveat = 'Штатные рекомендации исчезнут. Установленные приложения остаются на месте.'
+        Dependencies = 'Поддерживаемая редакция Windows, локальная ADMX и отсутствие действующей политики'
+        Verification = 'Сверить флаг политики и поведение нового лабораторного профиля'
+    }
     $startupApps = @(
         @{ Id = 'startup-steam'; Name = 'Steam: убрать запуск при входе'; Application = 'Steam'; ValueName = 'Steam'; FileName = 'steam.exe'; Arguments = '-silent'; Publisher = 'Valve( Corp(oration)?\.?)?'; Purposes = @('General', 'Media', 'Office', 'Gaming') }
         @{ Id = 'startup-spotify'; Name = 'Spotify: убрать запуск при входе'; Application = 'Spotify'; ValueName = 'Spotify'; FileName = 'Spotify.exe'; Arguments = '(?:--autostart(?: --minimized)?|--minimized)'; Publisher = 'Spotify( AB)?'; Purposes = @('General', 'Media', 'Office', 'Gaming') }
@@ -193,8 +220,9 @@
             $task.Recovery = 'Вернуть Enabled только исходному неизменённому заданию'
             $rules += $task
         }
-        if ($app.Id -in @('startup-steam','startup-spotify')) {
+        if ($app.Id -in @('startup-steam','startup-spotify','startup-epic')) {
             $shortcut = $app.Clone()
+            if ($app.Id -eq 'startup-epic') { $shortcut.Introduced = 'Alpha6' }
             $shortcut.Id = $app.Id.Replace('startup-','folder-startup-')
             $shortcut.Name = "$($app.Application): убрать проверенный ярлык из папки автозагрузки"
             $shortcut.Provider = 'StartupFolder'
@@ -228,6 +256,17 @@
         Dependencies = 'Подтверждённое питание от батареи, две штатные схемы и права администратора'
         Verification = 'Проверить GUID активной схемы через powercfg'
         Recovery = 'Вернуть исходную существующую схему, если активная схема не менялась вручную'
+    }
+    $rules += @{
+        Id = 'power-balanced-ac'; Introduced = 'Alpha6'; Name = 'Ноутбук от сети: вернуть сбалансированную схему'
+        Category = 'Питание'; Provider = 'Power'; Access = 'Administrator'; Risk = 'conditional'; Resource = 'active-power-scheme'; ExternalPowerOnly = $true
+        Kind = 'PowerScheme'; Target = '381b4222-f694-41f0-9685-ff5bb260df2e'; StartingValue = 'a1841308-3541-4fab-bc81-f71556f20b4a'
+        Profiles = @(); Purposes = @('Media','Office','Gaming')
+        Benefit = 'Возвращает обычную отзывчивость ноутбука после подключения питания'
+        Caveat = 'Сбалансированная схема останется активной после отключения сети, пока её не переключат.'
+        Dependencies = 'Известное питание от сети на устройстве с батареей, две штатные схемы и права администратора'
+        Verification = 'Проверить GUID через powercfg'
+        Recovery = 'Вернуть исходную схему энергосбережения'
     }
     $rules += @{
         Id = 'search-manual-hdd'; Name = 'Windows Search: запуск по требованию на HDD'
@@ -364,6 +403,12 @@ function Get-YtfRecommendationReason($Rule, [string]$Preset, [string]$Purpose, $
     }
     if ($Rule.Id -eq 'power-balanced' -and $Purpose -in @('General','Office') -and $Preset -ne 'Standard') {
         return 'Обнаружена схема высокой производительности. Для повседневной нагрузки доступна сбалансированная.'
+    }
+    if ($Rule.Id -eq 'power-balanced-ac' -and $Purpose -in @('Media','Office','Gaming')) {
+        return 'Ноутбук подключён к сети, при этом активна схема экономии энергии.'
+    }
+    if ($Rule.Id -eq 'edge-energy-saver' -and $Diagnostics.ComputerType -eq 'Mobile' -and @($apps | Where-Object Name -eq 'msedge').Count) {
+        return 'Edge обнаружен на ноутбуке. При низком заряде можно сократить фоновую работу браузера.'
     }
     if ($Rule.Id -eq 'defender-scheduled-low-priority' -and $Preset -ne 'Standard' -and $Diagnostics.Metrics.CpuPercent -ge 55) {
         return 'CPU заметно загружен. Плановые проверки можно оставить на низком приоритете.'

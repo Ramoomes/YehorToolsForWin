@@ -24,7 +24,9 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
         } $Problems
         if ($data -and $data.CommitLimit -gt 0) { $memory.Add($data) }
     }
-    $os = Get-YtfDiagnosticProbe 'memory-load' { Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop } $Problems
+    $os = if ($Inventory -and $Inventory.OperatingSystem) { $Inventory.OperatingSystem } else {
+        Get-YtfDiagnosticProbe 'memory-load' { Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop } $Problems
+    }
     $processes = Get-YtfDiagnosticProbe 'process-count' { @(Get-Process -ErrorAction Stop).Count } $Problems
     if ($null -eq $Inventory) {
         $running = Get-YtfDiagnosticProbe 'service-count' {
@@ -50,6 +52,9 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
         Processes = $processes
         RunningServices = $running
         StartupEntries = $startupEntries
+        KnownBackgroundProcesses = $Inventory.KnownBackgroundProcesses
+        PageFileUsedMiB = $Inventory.PageFileUsedMiB
+        SystemFreeBytes = $Inventory.SystemFreeBytes
         Samples = $Samples
         SampleIntervalMs = 1000
         ProbeDurationMs = $timer.ElapsedMilliseconds
@@ -60,30 +65,39 @@ function Get-YtfRecommendation($Data, [string]$Purpose = 'General') {
     $reasons = @()
     $score = 0
     $disks = @($Data.PhysicalDisks | Where-Object { $_.IsSystemDisk })
+    $bottlenecks = [ordered]@{ CPU = 'unknown'; Memory = 'unknown'; Disk = 'unknown'; Startup = 'unknown' }
     $hdd = $disks.Count -eq 1 -and $disks[0].Media -eq 'HDD' -and $disks[0].Bus -ne 'NVMe'
     if ($hdd) { $score++; $reasons += 'Системный накопитель — HDD.' }
     elseif ($disks.Count -eq 1 -and $disks[0].Bus -eq 'NVMe') { $reasons += 'Системный накопитель — NVMe.' }
     elseif ($disks.Count -eq 1 -and $disks[0].Media -eq 'SSD') { $reasons += 'Системный накопитель — SSD.' }
     $threads = ($Data.Cpu | Measure-Object NumberOfLogicalProcessors -Sum -ErrorAction SilentlyContinue).Sum
+    if ($null -ne $Data.Metrics.CpuPercent) { $bottlenecks.CPU = if ($Data.Metrics.CpuPercent -ge 55) { 'busy-when-sampled' } else { 'within-sample' } }
     if ($threads -gt 0 -and $threads -le 4) { $score++; $reasons += "До четырёх логических потоков CPU ($threads)." }
     $free = if ($null -ne $Data.Metrics.AvailableRamMiB) { $Data.Metrics.AvailableRamMiB }
         elseif ($null -ne $Data.Metrics.UsedRamMiB -and $Data.TotalRamMiB -gt 0) { $Data.TotalRamMiB - $Data.Metrics.UsedRamMiB }
     $memoryPressure = ($Data.TotalRamMiB -gt 0 -and $null -ne $free -and $free -lt 1024 -and $free / $Data.TotalRamMiB -lt 0.25) -or
         ($Data.Metrics.CommitLimitMiB -gt 0 -and $Data.Metrics.CommittedMiB / $Data.Metrics.CommitLimitMiB -ge 0.8)
+    if ($memoryPressure) { $bottlenecks.Memory = 'pressure' }
+    elseif ($null -ne $free -or $Data.Metrics.CommitLimitMiB -gt 0) { $bottlenecks.Memory = 'within-sample' }
     if ($memoryPressure) { $score += 2; $reasons += 'Замер показал дефицит доступной памяти или высокий commit.' }
     elseif ($Data.TotalRamMiB -gt 0 -and $Data.TotalRamMiB -le 4500) { $score++; $reasons += 'Доступно около 4 ГиБ ОЗУ или меньше.' }
     if ($null -ne $Data.Metrics.CpuPercent -and $Data.Metrics.CpuPercent -ge 55) {
         $score++; $reasons += 'Во время замера CPU был занят не менее чем на 55%.'
     }
+    if ($Data.StartupAvailable) { $bottlenecks.Startup = if ($Data.Startup.Count -ge 10) { 'many-entries' } else { 'within-heuristic' } }
     if ($Data.StartupAvailable -and $Data.Startup.Count -ge 10) { $score++; $reasons += 'Найдено не менее десяти записей автозагрузки.' }
     $storagePressure = $hdd -and $Data.Metrics.DiskBytesPerSecond -ge 3MB
     if ($storagePressure) { $score++; $reasons += 'При замере заметна активность диска.' }
     $diskWarning = @($disks | Where-Object Health -in @('Warning','Unhealthy')).Count -gt 0
+    if ($diskWarning) { $bottlenecks.Disk = 'reported-health-issue' }
+    elseif ($storagePressure) { $bottlenecks.Disk = 'busy-hdd-when-sampled' }
+    elseif ($null -ne $Data.Metrics.DiskBytesPerSecond) { $bottlenecks.Disk = 'measured' }
     if ($diskWarning) { $reasons += 'Диск сообщает о проблеме. Интенсивное обслуживание исключается.' }
     if ($Data.ComputerType -eq 'Mobile') { $reasons += 'Обнаружен ноутбук. Рекомендации по питанию зависят от батареи.' }
     $preset = 'Standard'
     if ($score -ge 2) { $preset = 'Lightweight' }
-    if ($score -ge 4 -and $hdd -and -not $diskWarning -and ($memoryPressure -or $storagePressure)) { $preset = 'Legacy' }
+    $lowCapacityHdd = $hdd -and $Data.TotalRamMiB -ge 1500 -and $Data.TotalRamMiB -le 8500
+    if ($hdd -and -not $diskWarning -and ($memoryPressure -or $storagePressure) -and ($score -ge 4 -or $lowCapacityHdd)) { $preset = 'Legacy' }
     $work = switch ($Purpose) {
         Office { 'Office сохраняет уведомления, синхронизацию и быстрый поиск.' }
         Media { 'Media сохраняет воспроизведение и нужные для него приложения.' }
@@ -91,7 +105,7 @@ function Get-YtfRecommendation($Data, [string]$Purpose = 'General') {
         default { 'General учитывает текущие задачи без предположений о назначении отдельных программ.' }
     }
     if ($score -eq 0) { $reasons += 'Замер не показал достаточных признаков повышенной нагрузки.' }
-    [pscustomobject]@{ Preset = $preset; Reasons = $reasons + $work; Score = $score; Pressure = $memoryPressure; DiskWarning = $diskWarning }
+    [pscustomobject]@{ Preset = $preset; Reasons = $reasons + $work; Score = $score; Pressure = $memoryPressure; DiskWarning = $diskWarning; Bottlenecks = [pscustomobject]$bottlenecks; Confidence = 'heuristic' }
 }
 
 function Get-YtfSystemPhysicalDisk([string]$SystemDrive) {
@@ -111,7 +125,7 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
         $os = Get-YtfDiagnosticProbe 'os' { Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 8 -ErrorAction Stop } $problems
         $cpu = @(Get-YtfDiagnosticProbe 'cpu' {
             Get-CimInstance Win32_Processor -OperationTimeoutSec 8 -ErrorAction Stop |
-                Select-Object Name, NumberOfCores, NumberOfLogicalProcessors
+                Select-Object Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed
         } $problems)
         $computerType = Get-YtfDiagnosticProbe 'computer-type' {
             $computer = Get-CimInstance Win32_ComputerSystem -Property PCSystemType -OperationTimeoutSec 5 -ErrorAction Stop
@@ -119,7 +133,7 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
         } $problems
         $gpu = @(Get-YtfDiagnosticProbe 'gpu' {
             Get-CimInstance Win32_VideoController -OperationTimeoutSec 8 -ErrorAction Stop |
-                Select-Object Name, DriverVersion
+                Select-Object Name, DriverVersion, PNPDeviceID, ConfigManagerErrorCode
         } $problems)
         Write-Progress -Activity 'Диагностика Windows' -Status 'Накопители и свободное место' -PercentComplete 25
         $volumes = @(Get-YtfDiagnosticProbe 'volumes' {
@@ -173,7 +187,15 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
             Get-MpComputerStatus -ErrorAction Stop | Select-Object AntivirusEnabled, RealTimeProtectionEnabled
         } $problems
         Write-Progress -Activity 'Диагностика Windows' -Status 'Замер CPU и диска' -PercentComplete 85
+        $systemVolume = @($volumes | Where-Object DeviceID -eq $os.SystemDrive)
+        $restart = Get-YtfDiagnosticProbe 'restart' { Get-YtfRestartEvidence } $problems
         $inventory = @{
+            OperatingSystem = $os
+            KnownBackgroundProcesses = if ($problems.ToArray().Module -notcontains 'known-background-apps') {
+                [int](($browserBackground | Where-Object BackgroundOnly | Measure-Object Processes -Sum).Sum)
+            }
+            PageFileUsedMiB = if ($problems.ToArray().Module -notcontains 'pagefile') { [int](($page | Measure-Object CurrentUsage -Sum).Sum) }
+            SystemFreeBytes = if ($systemVolume.Count -eq 1) { $systemVolume[0].FreeSpace }
             RunningServices = if (-not ($problems.ToArray().Module -contains 'services')) {
                 @($services | Where-Object State -eq 'Running').Count
             }
@@ -181,7 +203,6 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
         }
         $metrics = Get-YtfMetrics $problems -Inventory $inventory
         $findings = @()
-        $systemVolume = @($volumes | Where-Object DeviceID -eq $os.SystemDrive)
         if ($systemVolume.Count -eq 1 -and $null -ne $systemVolume[0].FreeSpace -and $systemVolume[0].FreeSpace -lt 10GB) {
             $findings += New-YtfFinding 'system-space' 'На системном диске меньше 10 ГБ. Проверьте штатную очистку и свободное место.'
         }
@@ -205,11 +226,15 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
         if ($metrics.PageInputPerSecond -ge 20 -and $metrics.AvailableRamMiB -lt 1024 -and $null -ne $metrics.AvailableRamMiB) {
             $findings += New-YtfFinding 'low-available-ram' 'Доступной оперативной памяти мало, а чтение страниц повышено. Проверьте рабочие наборы приложений.'
         }
+        $findings += @(Get-YtfHealthFindings $restart $gpu (Get-YtfPowerIds $power | Select-Object -First 1) $Purpose $metrics)
         $data = [pscustomobject]@{
             CapturedUtc = [DateTime]::UtcNow.ToString('o')
             Platform = $Platform
             Cpu = $cpu
             ComputerType = $computerType
+            PurposeHint = Get-YtfPurposeHint @($topProcesses.ProcessName)
+            Restart = $restart
+            GraphicsEvidence = Get-YtfGraphicsEvidence $gpu
             Gpu = $gpu
             TotalRamMiB = if ($os.TotalVisibleMemorySize -gt 0) { [Math]::Round($os.TotalVisibleMemorySize / 1024) }
             Volumes = $volumes
@@ -234,7 +259,7 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
 
 function Compare-YtfMetrics($Before, $After) {
     $result = [ordered]@{}
-    foreach ($name in @('CpuPercent', 'DiskBytesPerSecond', 'UsedRamMiB', 'AvailableRamMiB', 'CommittedMiB', 'CommitLimitMiB', 'PageInputPerSecond', 'Processes', 'RunningServices', 'StartupEntries', 'ProbeDurationMs')) {
+    foreach ($name in @('CpuPercent', 'DiskBytesPerSecond', 'UsedRamMiB', 'AvailableRamMiB', 'CommittedMiB', 'CommitLimitMiB', 'PageInputPerSecond', 'Processes', 'RunningServices', 'StartupEntries', 'PageFileUsedMiB', 'KnownBackgroundProcesses', 'SystemFreeBytes', 'ProbeDurationMs')) {
         $left = $Before.$name
         $right = $After.$name
         $result[$name] = [pscustomobject]@{
@@ -247,7 +272,7 @@ function Compare-YtfMetrics($Before, $After) {
     return [pscustomobject]$result
 }
 
-function Get-YtfExtendedDiagnostics($Platform) {
+function Get-YtfExtendedDiagnostics($Platform, [switch]$ComponentHealth) {
     $problems = New-Object 'System.Collections.Generic.List[object]'
     Write-Progress -Activity 'Расширенная диагностика' -Status 'Планировщик заданий' -PercentComplete 15
     try {
@@ -293,7 +318,13 @@ function Get-YtfExtendedDiagnostics($Platform) {
             Get-MpPreference -ErrorAction Stop | Select-Object ScanScheduleDay, ScanScheduleTime,
                 ScanScheduleQuickScanTime, ScanAvgCPULoadFactor, ScanOnlyIfIdleEnabled
         } $problems
-        $findings = @()
+        $devices = @(Get-YtfDiagnosticProbe 'driver-state' {
+            Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode <> 0 AND ConfigManagerErrorCode <> 22' -OperationTimeoutSec 8 -ErrorAction Stop |
+                Select-Object -First 30 Name, PNPClass, ConfigManagerErrorCode
+        } $problems)
+        $events = @(Get-YtfDiagnosticProbe 'storage-events' { Get-YtfStorageEvents } $problems)
+        $component = if ($ComponentHealth) { Get-YtfDiagnosticProbe 'component-health' { Get-YtfComponentHealth } $problems }
+        $findings = @(Get-YtfExtendedHealthFindings $devices $events $component)
         if (@($storage | Where-Object { $_.ReadErrorsUncorrected -gt 0 -or $_.WriteErrorsUncorrected -gt 0 }).Count) {
             $findings += New-YtfFinding 'disk-error-counter' 'Диск сообщил о неисправленных ошибках. Сохраните данные до нагрузки на накопитель.'
         }
@@ -312,6 +343,9 @@ function Get-YtfExtendedDiagnostics($Platform) {
         [pscustomobject]@{
             CapturedUtc = [DateTime]::UtcNow.ToString('o')
             Platform = $Platform
+            DeviceProblems = $devices
+            RecentStorageEvents = $events
+            ComponentHealth = $component
             StartupSources = $startup
             ProcessIo = $io
             Storage = $storage
@@ -326,8 +360,9 @@ function Get-YtfExtendedDiagnostics($Platform) {
     } finally { Write-Progress -Activity 'Расширенная диагностика' -Completed }
 }
 
-function New-YtfFinding([string]$Id, [string]$Message) {
-    [pscustomobject]@{ Id = $Id; Message = $Message }
+function New-YtfFinding([string]$Id, [string]$Message, [string]$Evidence = 'observed') {
+    if ($Id -in @('disk-unknown','paging-with-disk','browser-background','service-io','scheduled-background')) { $Evidence = 'review' }
+    [pscustomobject]@{ Id = $Id; Message = $Message; Evidence = $Evidence }
 }
 
 function Get-YtfPressureFindings($Metrics) {
@@ -437,4 +472,106 @@ function Get-YtfTempPreview([string]$Path, [int]$Limit = 2000) {
         }
     }
     [pscustomobject]@{ AgeDays = 7; Count = $count; Bytes = $size; Inspected = $visited; LimitReached = $limited; MaxDepth = 2 }
+}
+
+function Get-YtfPurposeHint([string[]]$ProcessNames) {
+    $signals = [ordered]@{
+        Gaming = @($ProcessNames | Where-Object { $_ -match '^(steam|EpicGamesLauncher|GalaxyClient|GameBar|Battle\.net)$' })
+        Office = @($ProcessNames | Where-Object { $_ -match '^(WINWORD|EXCEL|POWERPNT|OUTLOOK|soffice(\.bin)?|DesktopEditors|ms-teams)$' })
+        Media = @($ProcessNames | Where-Object { $_ -match '^(vlc|mpv|mpc-hc(64)?|MediaPlayer|foobar2000)$' })
+    }
+    $likely = @($signals.Keys | Where-Object { $signals[$_].Count -gt 0 })
+    if ($likely.Count -eq 1) {
+        return [pscustomobject]@{ Purpose = $likely[0]; Evidence = $signals[$likely[0]]; Confidence = 'process-snapshot' }
+    }
+    [pscustomobject]@{ Purpose = 'General'; Evidence = @(); Confidence = if ($likely.Count) { 'mixed' } else { 'unknown' } }
+}
+
+function Get-YtfRestartEvidence {
+    $update = $null
+    try {
+        $wua = New-Object -ComObject Microsoft.Update.SystemInfo -ErrorAction Stop
+        try { $update = [bool]$wua.RebootRequired } finally { $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($wua) }
+    } catch { Write-Verbose 'Windows Update Agent is unavailable.' }
+    $native = Get-YtfNativeView
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', $native)
+    try {
+        $cbs = $base.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
+        $servicing = $null -ne $cbs
+        if ($cbs) { $cbs.Dispose() }
+    } finally { $base.Dispose() }
+    $renames = Get-YtfRegistrySnapshot LocalMachine 'SYSTEM\CurrentControlSet\Control\Session Manager' 'PendingFileRenameOperations' $native
+    [pscustomobject]@{
+        WindowsUpdate = $update
+        ComponentServicing = $servicing
+        PendingFileOperations = ($renames.Exists -and @($renames.Value | Where-Object { $_ }).Count -gt 0)
+    }
+}
+
+function Get-YtfGraphicsEvidence([object[]]$Devices) {
+    if (@($Devices | Where-Object { $_.PNPDeviceID -like 'ROOT\BASICDISPLAY\*' -or $_.Name -eq 'Microsoft Basic Display Adapter' }).Count) {
+        return 'basic-display-driver-detected'
+    }
+    return 'application-acceleration-unknown'
+}
+
+function Get-YtfHealthFindings($Restart, [object[]]$Gpu, [string]$Power, [string]$Purpose, $Metrics) {
+    if ($Restart.WindowsUpdate -or $Restart.ComponentServicing) {
+        New-YtfFinding 'servicing-restart' 'Windows сообщает, что для обновления или обслуживания нужна перезагрузка.' 'confirmed'
+    } elseif ($Restart.PendingFileOperations) {
+        New-YtfFinding 'pending-file-operations' 'Есть отложенные операции с файлами. Проверьте необходимость перезагрузки после установки.' 'review'
+    }
+    if ((Get-YtfGraphicsEvidence $Gpu) -eq 'basic-display-driver-detected') {
+        New-YtfFinding 'basic-display-driver' 'Обнаружен базовый драйвер отображения. Проверьте драйвер GPU и фактическое ускорение в вашем приложении.' 'confirmed'
+    }
+    if ($Metrics.CpuPercent -ge 70 -or $Metrics.DiskBytesPerSecond -ge 10MB) {
+        New-YtfFinding 'busy-snapshot' 'Во время этого замера CPU или диск были заняты. Повторите замер в покое для поиска фоновой нагрузки.' 'observed'
+    }
+    if (($Power -eq 'a1841308-3541-4fab-bc81-f71556f20b4a' -and $Purpose -eq 'Gaming') -or
+        ($Power -eq '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c' -and $Purpose -in @('Office','Media'))) {
+        New-YtfFinding 'power-purpose-mismatch' 'Активная схема питания может не подходить назначению ПК. Сравните со сбалансированной схемой.' 'review'
+    }
+}
+
+function Get-YtfStorageEvents {
+    $ids = @(7,51,55,129,153,157)
+    $providers = @('disk','Ntfs','Microsoft-Windows-Ntfs','storahci','stornvme','storport','Microsoft-Windows-StorPort','iaStorA','iaStorAC','iaStorVD')
+    try {
+        Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = $ids; StartTime = (Get-Date).AddDays(-7) } -MaxEvents 60 -ErrorAction Stop |
+            Where-Object { $_.ProviderName -in $providers } | Select-Object -First 20 Id, ProviderName, TimeCreated
+    } catch {
+        if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { throw }
+    }
+}
+
+function ConvertFrom-YtfDismHealth([string]$Text, [int]$ExitCode) {
+    if ($ExitCode -ne 0) { return 'unknown' }
+    if ($Text -match 'component store corruption detected') {
+        if ($Text -match 'No component store corruption detected') { return 'no-corruption-flag' }
+    }
+    if ($Text -match 'component store is repairable') { return 'repairable' }
+    if ($Text -match 'component store cannot be repaired|component store corruption cannot be repaired') { return 'not-repairable' }
+    return 'unknown'
+}
+
+function Get-YtfComponentHealth {
+    if (-not (Test-YtfAdmin)) { return [pscustomobject]@{ State = 'requires-admin'; ExitCode = $null } }
+    $system = if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
+        Join-Path $env:windir 'Sysnative'
+    } else { [Environment]::SystemDirectory }
+    $result = & (Join-Path $system 'dism.exe') /English /Online /Cleanup-Image /CheckHealth
+    $code = $LASTEXITCODE
+    [pscustomobject]@{ State = ConvertFrom-YtfDismHealth ($result -join ' ') $code; ExitCode = $code }
+}
+
+function Get-YtfExtendedHealthFindings([object[]]$Devices, [object[]]$Events, $Component) {
+    if (@($Devices | Where-Object ConfigManagerErrorCode -in @(10,28,31,39,43)).Count) {
+        New-YtfFinding 'device-driver-problem' 'Windows сообщает об ошибках устройств. Сверьте коды в диспетчере устройств перед подбором драйвера.' 'confirmed'
+    }
+    if ($Events.Count -gt 0) {
+        New-YtfFinding 'storage-event-warning' 'В журнале есть события диска или контроллера. Сохраните важные данные и проверьте конкретный накопитель.' 'review'
+    }
+    if ($Component.State -in @('repairable','not-repairable')) {
+        New-YtfFinding 'component-store-flag' 'DISM сообщил о проблеме хранилища компонентов. Проверьте обслуживание Windows на отдельном этапе.' 'confirmed'
+    }
 }

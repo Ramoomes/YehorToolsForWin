@@ -156,7 +156,7 @@ function Read-YtfJournal([string]$State, [string]$Owner) {
     return $journal
 }
 
-function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$Selection, $Adapter) {
+function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$Selection, $Adapter, [ValidatePattern('^[a-f0-9]{32}$')][string]$OperationId) {
     if (-not $Platform.Supported) { throw 'unsupported-platform' }
     $rules = @{}
     foreach ($rule in Get-YtfRules) { $rules[$rule.Id] = $rule }
@@ -165,6 +165,7 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
     try {
         $path = Join-Path $State 'recovery.json'
         $journal = Read-YtfJournal $State $Owner
+        if ($OperationId -and $OperationId -in $journal.Transactions.Id) { throw 'operation-already-started' }
         foreach ($old in $journal.Transactions) {
             if (@($old.Entries | Where-Object Status -eq 'pending').Count) { throw 'Сначала восстановите незавершённую операцию.' }
         }
@@ -177,7 +178,7 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
         }
         if ($journal.Transactions.Count -ge 512) { throw 'Восстановите старые настройки перед созданием новой операции.' }
         $transaction = [pscustomobject]@{
-            Id = [guid]::NewGuid().ToString('N')
+            Id = if ($OperationId) { $OperationId } else { [guid]::NewGuid().ToString('N') }
             StartedUtc = [DateTime]::UtcNow.ToString('o')
             Entries = @()
         }

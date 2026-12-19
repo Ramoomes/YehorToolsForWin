@@ -10,8 +10,12 @@ const alpha5Operations = new Set([
   "startup-epic", "startup-gog", "sysmain-manual-hdd", "task-logon-steam", "task-logon-spotify", "task-logon-epic",
   "folder-startup-steam", "folder-startup-spotify",
 ]);
+const alpha6Operations = new Set([
+  ...alpha5Operations, "edge-energy-saver", "ui-menu-animation", "ui-combo-animation", "ui-list-smooth-scroll",
+  "windows-consumer-experiences", "folder-startup-epic", "power-balanced-ac",
+]);
 const releases = new Map([
-  ["0.1.0-alpha.3", alpha3Operations], ["0.1.0-alpha.4", alpha4Operations], ["0.1.0-alpha.5", alpha5Operations],
+  ["0.1.0-alpha.3", alpha3Operations], ["0.1.0-alpha.4", alpha4Operations], ["0.1.0-alpha.5", alpha5Operations], ["0.1.0-alpha.6", alpha6Operations],
 ]);
 const statuses = {
   applied: new Set(["verified"]),

@@ -1,18 +1,20 @@
 {
-  "Version": "0.1.0-alpha.5",
+  "Version": "0.1.0-alpha.6",
   "Files": {
-    "Launcher.ps1": "1be55788cbf63fed9f798dbae4cd5d60194e221e77426dcf1df2dc2c58c1537e",
-    "Catalog/apps.json": "c66175f1abcd843cfb14463504956b14ab4e7533812cbd7694b2dc25b9507602",
-    "YehorSetup.ps1": "fd9d20779db67c5b4089174f4ecb61cc57b1b43808de2d3a69dd23fd74b4abd4",
+    "Launcher.ps1": "9cb5781abe3032685e834d22633a7ff851376e1a80ae8493b11b4a77fee84913",
+    "Catalog/apps.json": "11e1b4f270128f87282102df1d0be67e0578554eb53f4e3ebc6302eb1e3a9ce5",
+    "YehorSetup.ps1": "4abc2f711aa1a8793f6c045547f70f9a2c3763b5c960f9559eb9cfdb212cf516",
     "Restore-YehorSetup.ps1": "e3f99cfa8af9639d34a29a2da1e18b126536bba63d335edfb9c29764b280469e",
     "Setup/Platform.ps1": "9d9643184237c85fdc1d208bb93252c8e0b5be14e1d0fc2c3798485a04ff2c91",
-    "Setup/Adapters.ps1": "74f72a4c0e1f8fe8d5b406aeeebf79e1fbb01dea2c3640a53ea64ebac0e7a69e",
-    "Setup/Engine.ps1": "5804d878e733b6d2231f3978f456c5d50ca26b25521b07406cbd05fb17aa900e",
-    "Setup/Catalog.ps1": "b2f148a85e3d4f7e4e25fb8602bf6955a14041c89397a8bcbf202f4468b19346",
-    "Setup/Diagnostics.ps1": "78faf265dcd0a5b95a977632250a1af0ba1e56fc7a73975e8ddd0b62fe81a2c5",
-    "Setup/Console.ps1": "a837185d60529377d3ffe90332d10e90c0c4779731fb5fee3c246ca1a394d081",
-    "Setup/Reports.ps1": "8d76dda1c296ee7e95bdee753cfbdb8fa4a65c19f6f46f86d177b6f0f5a453dd",
-    "Setup/Startup.ps1": "2307a4d4fadcf94c8482d5fe27a4abe98dfc2773d597fffc76602731f5a245b3",
-    "Setup/Maintenance.ps1": "c1e801a6b9f7903617535c6531a598737480885083f50378688456c752fe58e1"
+    "Setup/Adapters.ps1": "11a4d5595a5101eb1c2b2a89f6c9ef3992c9eb40978b64b26644fb6e5d6dccec",
+    "Setup/Engine.ps1": "5648c2f56f39c4510376deb2381805b3e11bbdb29ae0a577fe5783c135179cf2",
+    "Setup/Catalog.ps1": "0e9db6bd2c1deefb589d36345b9a8399b31ab91f651a4c3e3c21939f91e7624e",
+    "Setup/Diagnostics.ps1": "5d860d64d45378d7a2fb9e599b74411fc6046d1ac5844f108cbb57a9ec929552",
+    "Setup/Console.ps1": "73f3b5a3f311b4a1f67aec55220faf30f9ec91328ed9a596786b5b7f6259c0a9",
+    "Setup/Reports.ps1": "dcd3a6b847e4d3d760c584b72f441143f2c35ee8cd15f889795ba28fe15ba720",
+    "Setup/Startup.ps1": "3bd773b1fa9c37e47106a685cc6e9766e9549332dfe28e7f299a4fa1e9f0a9d9",
+    "Setup/Maintenance.ps1": "c1e801a6b9f7903617535c6531a598737480885083f50378688456c752fe58e1",
+    "Setup/Wizard.ps1": "007640f59c8db2217460307e4962bad15182f1039a674ff403aee78b58da7c49",
+    "Catalog/Applications.ps1": "765190fffc6f1e1549acfecf2081e9332946f6f0cb0985ccad2db5368198318c"
   }
 }

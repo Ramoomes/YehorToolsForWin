@@ -1,16 +1,17 @@
-﻿function Save-YtfRun([string]$State, $Platform, $Before, $After, [object[]]$Operations, [string]$Revision) {
+﻿function Save-YtfRun([string]$State, $Platform, $Before, $After, [object[]]$Operations, [string]$Revision, $Details, [ValidatePattern('^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$')][string]$ReportId) {
     $null = [IO.Directory]::CreateDirectory($State)
-    $id = [guid]::NewGuid().ToString()
+    $id = if ($ReportId) { $ReportId } else { [guid]::NewGuid().ToString() }
     $report = [pscustomobject]@{
         Id = $id
         Schema = 1
-        Version = '0.1.0-alpha.5'
+        Version = '0.1.0-alpha.6'
         Revision = $Revision
         CreatedUtc = [DateTime]::UtcNow.ToString('o')
         Platform = $Platform
         Operations = $Operations
         Metrics = Compare-YtfMetrics $Before $After
         Method = 'Короткие замеры в одном сеансе. Без контроля нагрузки и повторных замеров после входа причинный прирост не определён.'
+        Details = $Details
         ExpectedEffects = @(
             foreach ($result in $Operations) {
                 if ($result.Status -eq 'applied') {
@@ -20,7 +21,7 @@
         )
     }
     $path = Join-Path $State "result-$id.json"
-    Save-YtfJson $path $report
+    Save-YtfJson $path $report 64KB
     Write-Host "Отчёт: $path"
     return $report
 }
@@ -32,7 +33,8 @@ function ConvertTo-YtfReportEnvelope($Report) {
         '0.1.0-alpha.3' { $oldIds }
         '0.1.0-alpha.4' { $oldIds + @('edge-startup-boost','edge-background','chrome-background','delivery-no-peers',
                 'startup-steam','startup-spotify','power-balanced','power-saver-battery','search-manual-hdd') }
-        '0.1.0-alpha.5' { (Get-YtfRules).Id }
+        '0.1.0-alpha.5' { @(Get-YtfRules | Where-Object Introduced -ne 'Alpha6' | ForEach-Object Id) }
+        '0.1.0-alpha.6' { (Get-YtfRules).Id }
     }
     if (-not $ids -or $null -eq $Report -or $Report.Id -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
         $Report.Revision -notmatch '^[a-f0-9]{40}$' -or $Report.Revision -eq ('0' * 40) -or

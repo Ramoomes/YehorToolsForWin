@@ -7,25 +7,20 @@ param(
     [uri]$GatewayUri = 'https://yehortools-gateway.ordo-bot.workers.dev'
 )
 $ErrorActionPreference = 'Stop'
-$version = '0.1.0-alpha.5'
+$version = '0.1.0-alpha.6'
 if (-not $GatewayUri.IsAbsoluteUri -or $GatewayUri.Scheme -ne 'https' -or -not $GatewayUri.Host -or
     $GatewayUri.AbsolutePath -ne '/' -or $GatewayUri.UserInfo -or $GatewayUri.Query -or $GatewayUri.Fragment) {
     throw 'Адрес шлюза должен быть HTTPS-адресом без пути, параметров и учётных данных.'
 }
 $gateway = $GatewayUri.GetLeftPart([UriPartial]::Authority)
-$catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Catalog\apps.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$catalog = @($catalog)
+. (Join-Path $PSScriptRoot 'Catalog/Applications.ps1')
+$catalog = @(Read-YtfAppCatalog (Join-Path $PSScriptRoot 'Catalog/apps.json'))
 if ($SelfTest) {
-    foreach ($p in $catalog) {
-        foreach ($a in @('x86','x64')) {
-            if ($p.variants.$a.sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Invalid hash' }
-            if (([uri]$p.variants.$a.url).Scheme -ne 'https') { throw 'Invalid URL' }
-        }
-    }
     Write-Output 'Catalog OK (no installation)'
     return
 }
 . (Join-Path $PSScriptRoot 'Setup/Platform.ps1')
+. (Join-Path $PSScriptRoot 'Setup/Adapters.ps1')
 $platform = Get-YtfPlatform
 $build = $platform.Build
 $arch = $platform.Architecture
@@ -33,6 +28,7 @@ if (-not $platform.Supported) {
     Write-Host 'Целевая система — Windows 10 x86/x64.' -ForegroundColor Yellow
     return
 }
+$platform | Add-Member -NotePropertyName IsAdmin -NotePropertyValue (Test-YtfAdmin)
 if (-not $StateRoot) { $StateRoot = Join-Path $env:LOCALAPPDATA 'YehorToolsForWin' }
 $state = [IO.Path]::GetFullPath($StateRoot)
 $pending = Join-Path $state 'Pending'
@@ -50,92 +46,47 @@ New-Item -ItemType Directory -Path $pending -Force | Out-Null
 function Add-Result($App,$Action,$Status,$Code) {
     $results.Add([pscustomobject]@{ app=$App; action=$Action; status=$Status; code=$Code })
 }
-function Find-App($App) {
-    $folder = Join-Path $root $App.id
-    if (Test-Path -LiteralPath $folder -PathType Container) {
-        $matches = @(Get-ChildItem -LiteralPath $folder -Filter $App.exe -File -ErrorAction SilentlyContinue)
-        if ($matches.Count -eq 1) { return $matches[0].FullName }
-    }
-    if ($App.id -eq '7zip') {
-        foreach ($base in @($env:ProgramW6432,$env:ProgramFiles,[Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))) {
-            if ($base) {
-                $file = Join-Path $base '7-Zip\7zFM.exe'
-                if (Test-Path -LiteralPath $file -PathType Leaf) { return $file }
-            }
-        }
-    }
-    return $null
-}
-function Select-Apps($Apps) {
+function Find-App($App) { Find-YtfApplication $App $root $arch }
+function Select-Apps($Apps, [switch]$Wizard, [string]$Preset = 'Auto', [string]$Purpose = 'General') {
     if ($Apps.Count -eq 0) { return }
+    $rows = @(Get-YtfApplicationPlan $Apps $root $platform $Preset $Purpose)
     $chosen = @{}
-    for ($i=0; $i -lt $Apps.Count; $i++) { $chosen[$i] = ($Apps[$i].group -eq 'basic' -and -not (Find-App $Apps[$i])) }
+    for ($i=0; $i -lt $Apps.Count; $i++) { $chosen[$i] = (-not $Wizard -and $Apps[$i].group -eq 'basic' -and $rows[$i].Status -eq 'ready') }
     $pos = 0
     try {
         while ($true) {
             Clear-Host
             Write-Host 'YEHORTOOLS — выбор программ'
             for ($i=0; $i -lt $Apps.Count; $i++) {
-                $mark = if (Find-App $Apps[$i]) { '=' } elseif ($chosen[$i]) { 'x' } else { ' ' }
+                $mark = if ($rows[$i].Status -eq 'installed') { '=' } elseif ($rows[$i].Status -ne 'ready') { '!' } elseif ($chosen[$i]) { 'x' } else { ' ' }
                 $cursor = if ($i -eq $pos) { '>' } else { ' ' }
-                Write-Host "$cursor [$mark] $($Apps[$i].name) $($Apps[$i].version) — $($Apps[$i].description)"
+                Write-Host "$cursor [$mark] $($Apps[$i].category) | $($Apps[$i].name) $($Apps[$i].version) | $([Math]::Round($rows[$i].Asset.bytes / 1MB, 1)) МиБ | $($rows[$i].Status)$(if ($rows[$i].Recommended) { ' | по профилю' })"
             }
+            Write-Host $Apps[$pos].description
+            Write-Host $Apps[$pos].requirements
             Write-Host 'Стрелки ↑/↓ — выбор | Пробел — отметить/снять | Enter — готово | Esc — назад'
             $key = [Console]::ReadKey($true).Key
             switch ($key) {
                 UpArrow { $pos = ($pos + $Apps.Count - 1) % $Apps.Count }
                 DownArrow { $pos = ($pos + 1) % $Apps.Count }
-                Spacebar { if (-not (Find-App $Apps[$pos])) { $chosen[$pos] = -not $chosen[$pos] } }
+                Spacebar { if ($rows[$pos].Status -eq 'ready') { $chosen[$pos] = -not $chosen[$pos] } }
                 Enter { for ($i=0; $i -lt $Apps.Count; $i++) { if ($chosen[$i]) { $Apps[$i] } }; return }
-                Escape { return }
+                Escape { if ($Wizard) { return 'cancelled' }; return }
             }
         }
     } catch {
         Write-Host 'Клавиатурное меню недоступно. Введите номера через запятую.'
-        for ($i=0; $i -lt $Apps.Count; $i++) { Write-Host "$($i+1). $($Apps[$i].name)" }
-        $nums = @((Read-Host 'Номера или Enter для отмены') -split ',' | ForEach-Object { $_.Trim() })
-        for ($i=0; $i -lt $Apps.Count; $i++) { if ($nums -contains [string]($i+1)) { $Apps[$i] } }
+        for ($i=0; $i -lt $Apps.Count; $i++) { Write-Host "$($i+1). $($Apps[$i].category) | $($Apps[$i].name) | $($rows[$i].Status)" }
+        $answer = Read-Host 'Номера через запятую, Enter без программ, X для отмены'
+        if ($Wizard -and $answer -eq 'X') { return 'cancelled' }
+        $nums = @($answer -split ',' | ForEach-Object { $_.Trim() })
+        for ($i=0; $i -lt $Apps.Count; $i++) { if ($nums -contains [string]($i+1) -and $rows[$i].Status -eq 'ready') { $Apps[$i] } }
     }
 }
 function Install-App($App) {
-    $folder = Join-Path $root $App.id
-    $tmp = $null
-    $staging = $null
-    $stage = 'download'
-    try {
-        if (Find-App $App) { Add-Result $App.id 'install' 'skipped' 'already-present'; return }
-        if (Test-Path -LiteralPath $folder) { Add-Result $App.id 'install' 'skipped' 'folder-exists'; return }
-        $variant = $App.variants.$arch
-        $tmp = Join-Path $env:TEMP ('YTF-' + [guid]::NewGuid().ToString('N') + '.' + $App.kind)
-        Write-Host "Загрузка $($App.name)..."
-        Invoke-WebRequest -Uri $variant.url -UseBasicParsing -OutFile $tmp -TimeoutSec 180
-        $stage = 'hash'
-        if ((Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -ne $variant.sha256) { throw 'Hash mismatch' }
-        $stage = 'install'
-        New-Item -ItemType Directory -Path $root -Force | Out-Null
-        if ($App.kind -eq 'zip') {
-            $staging = Join-Path $root ('.ytf-' + [guid]::NewGuid().ToString('N'))
-            Expand-Archive -LiteralPath $tmp -DestinationPath $staging -ErrorAction Stop
-            $matches = @(Get-ChildItem -LiteralPath $staging -Filter $App.exe -File)
-            if ($matches.Count -ne 1) { throw 'Unexpected archive layout' }
-            if (Test-Path -LiteralPath $folder) { throw 'Destination already exists' }
-            [IO.Directory]::Move($staging,$folder)
-        } elseif ($App.kind -eq 'msi') {
-            $installerArgs = '/i "' + $tmp + '" /passive /norestart INSTALLDIR="' + $folder + '"'
-            $p = Start-Process -FilePath msiexec.exe -ArgumentList $installerArgs -Wait -PassThru
-            if ($p.ExitCode -notin 0,3010) { Add-Result $App.id 'install' 'error' ('msi-' + $p.ExitCode); return }
-            if ($p.ExitCode -eq 3010) { Write-Host 'Установщик рекомендует перезагрузку.' }
-        } else { throw 'Unknown installer type' }
-        $stage = 'verify'
-        if (-not (Find-App $App)) { throw 'Executable not found' }
-        Add-Result $App.id 'install' 'ok' 'verified-path'
-    } catch {
-        Write-Host "Ошибка: $($App.name), этап $stage. Продолжаем независимые операции." -ForegroundColor Yellow
-        Add-Result $App.id 'install' 'error' ($stage + '-failed')
-    } finally {
-        if ($staging -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
-        if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
-    }
+    $result = Install-YtfApplication $App $root $platform
+    Write-Host "$($App.name) | $($result.Status) | $($result.Code)"
+    Add-Result $App.id 'install' $result.Status $result.Code
 }
 function Send-Pending {
     if (-not $reportEnabled -or $Revision -eq ('0' * 40)) { return }
@@ -164,6 +115,7 @@ function Save-Report {
     if ($results.Count -eq 0) { return }
     $id = [guid]::NewGuid().ToString()
     $report = [ordered]@{ id=$id; version=$version; revision=$Revision; build=$build; arch=$arch; operations=@($results.ToArray() | Select-Object -Last 40) }
+    if ($reportEnabled) { $report.consent = $true }
     $json = $report | ConvertTo-Json -Depth 5
     Set-Content -LiteralPath (Join-Path $state 'LastReport.json') -Value $json -Encoding UTF8
     if ($reportEnabled -and $Revision -ne ('0' * 40)) {
@@ -180,7 +132,9 @@ try {
         Write-Host ''
         Write-Host "YEHORTOOLS | $root"
         Write-Host '[1] Выбрать программы  [2] Запустить программу  [3] Папка библиотеки'
-        Write-Host '[4] Последний отчёт  [5] YehorSetup  [0] Выход'
+        Write-Host '[4] Отчёты  [5] Оптимизация и обслуживание'
+        Write-Host '[6] Комплексная настройка  [7] Быстрая диагностика  [8] История и восстановление'
+        Write-Host '[9] Проверить обновление  [С] Настройки  [П] Удалённая помощь  [0] Выход'
         switch (Read-Host 'Выбор') {
             '1' {
                 $selected = @(Select-Apps $catalog)
@@ -211,6 +165,40 @@ try {
             '5' {
                 try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -StateRoot (Join-Path $state 'Setup') -Revision $Revision -GatewayUri $GatewayUri }
                 catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
+            '6' {
+                try {
+                    foreach ($module in @('Startup','Engine','Catalog','Diagnostics','Console','Reports','Wizard')) {
+                        . (Join-Path $PSScriptRoot "Setup/$module.ps1")
+                    }
+                    Start-YtfWizard $state $root $platform $Revision $catalog {
+                        param($apps,$preset,$purpose)
+                        Select-Apps $apps -Wizard -Preset $preset -Purpose $purpose
+                    }
+                } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
+            '7' {
+                try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -Mode Diagnose -StateRoot (Join-Path $state 'Setup') -ShowSummary }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
+            '8' {
+                try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -StartPage Recovery -StateRoot (Join-Path $state 'Setup') -Revision $Revision -GatewayUri $GatewayUri }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
+            '9' {
+                try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -Mode CheckUpdate -Revision $Revision -GatewayUri $GatewayUri | Format-List | Out-Host }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
+            'С' {
+                try { & (Join-Path $PSScriptRoot 'YehorSetup.ps1') -StartPage Preferences -StateRoot (Join-Path $state 'Setup') -Revision $Revision -GatewayUri $GatewayUri }
+                catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
+            }
+            'П' {
+                Write-Host 'Откройте «Быструю помощь» через меню Пуск или установите Quick Assist из Microsoft Store.'
+                Write-Host 'Передавайте доступ к экрану только человеку, которого знаете. Мастер не устанавливает и не запускает удалённый доступ.'
+                if ((Read-Host 'Введите 1, чтобы открыть справку Microsoft') -eq '1') {
+                    Start-Process 'https://support.microsoft.com/en-gb/windows/apps/solve-pc-problems-remotely-using-quick-assist'
+                }
             }
             '0' { return }
         }

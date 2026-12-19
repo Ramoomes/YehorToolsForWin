@@ -12,13 +12,30 @@
     "variants": {
       "x86": {
         "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606.msi",
-        "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187"
+        "sha256": "1b3694f6f1449fb5ee98cbdae5b3dcce4a86e7f4929e8543dc28b89b55b89187",
+        "bytes": 1569792,
+        "exe": "7zFM.exe"
       },
       "x64": {
         "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi",
-        "sha256": "6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f"
+        "sha256": "6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f",
+        "bytes": 2003456,
+        "exe": "7zFM.exe"
       }
-    }
+    },
+    "category": "Архивы",
+    "family": "Архивы",
+    "requirements": "Windows 10 22H2. Достаточно места для распаковки или установки.",
+    "minBuild": 19045,
+    "detect": [
+      "7-Zip/7zFM.exe",
+      "Programs/7-Zip/7zFM.exe"
+    ],
+    "purposes": [
+      "Any"
+    ],
+    "legacy": true,
+    "msi": "7zip"
   },
   {
     "id": "sumatra",
@@ -33,13 +50,30 @@
     "variants": {
       "x86": {
         "url": "https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1.zip",
-        "sha256": "670e694a5c91633d28ab0df689b4dbf92021183cfe82270ae552cb617a0a07ed"
+        "sha256": "670e694a5c91633d28ab0df689b4dbf92021183cfe82270ae552cb617a0a07ed",
+        "bytes": 9376622,
+        "exe": "SumatraPDF*.exe"
       },
       "x64": {
         "url": "https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1-64.zip",
-        "sha256": "98b33a518d42986856d225064b0cd2d3643ecf78cbf84ab873d26cc51877a544"
+        "sha256": "98b33a518d42986856d225064b0cd2d3643ecf78cbf84ab873d26cc51877a544",
+        "bytes": 10031830,
+        "exe": "SumatraPDF*.exe"
       }
-    }
+    },
+    "category": "PDF",
+    "family": "PDF",
+    "requirements": "Windows 10 22H2. Достаточно места для распаковки или установки.",
+    "minBuild": 19045,
+    "detect": [
+      "SumatraPDF/SumatraPDF.exe",
+      "Programs/SumatraPDF/SumatraPDF.exe"
+    ],
+    "purposes": [
+      "Office",
+      "Media"
+    ],
+    "legacy": true
   },
   {
     "id": "notepadpp",
@@ -54,11 +88,205 @@
     "variants": {
       "x86": {
         "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.zip",
-        "sha256": "7b48fceec762e80c2bc781a59739403f7af8b6136ed0ffc369a2680c535ab78a"
+        "sha256": "7b48fceec762e80c2bc781a59739403f7af8b6136ed0ffc369a2680c535ab78a",
+        "bytes": 7937849,
+        "exe": "notepad++.exe"
       },
       "x64": {
         "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip",
-        "sha256": "cbcefa34677e10fe6dd19802f7d6b3b9860cd6de62afeaae7680e09c51b47779"
+        "sha256": "cbcefa34677e10fe6dd19802f7d6b3b9860cd6de62afeaae7680e09c51b47779",
+        "bytes": 8369720,
+        "exe": "notepad++.exe"
+      }
+    },
+    "category": "Текст",
+    "family": "Текст",
+    "requirements": "Windows 10 22H2. Достаточно места для распаковки или установки.",
+    "minBuild": 19045,
+    "detect": [
+      "Notepad++/notepad++.exe",
+      "Programs/Notepad++/notepad++.exe"
+    ],
+    "purposes": [
+      "Office",
+      "General"
+    ],
+    "legacy": true
+  },
+  {
+    "id": "firefox-esr",
+    "name": "Firefox ESR",
+    "group": "recommended",
+    "category": "Интернет",
+    "family": "Интернет",
+    "description": "Браузер с расширенным сроком поддержки. Пакет интерфейса en-US.",
+    "version": "153.9.0esr",
+    "license": "MPL-2.0",
+    "source": "https://www.mozilla.org/firefox/enterprise/",
+    "kind": "msi",
+    "requirements": "Поддерживаемый Windows 10 и процессор с SSE2. Потребление памяти зависит от вкладок.",
+    "minBuild": 19045,
+    "detect": [
+      "Mozilla Firefox/firefox.exe",
+      "Programs/Mozilla Firefox/firefox.exe"
+    ],
+    "purposes": [
+      "Any"
+    ],
+    "legacy": true,
+    "msi": "default",
+    "variants": {
+      "x86": {
+        "url": "https://archive.mozilla.org/pub/firefox/releases/153.9.0esr/win32/en-US/Firefox%20Setup%20153.9.0esr.msi",
+        "sha256": "94ef8bcc53c8c4cc39e7084cca173cd9b35546ce4c55f86c45ed33fe232e9299",
+        "bytes": 79769600,
+        "exe": "firefox.exe"
+      },
+      "x64": {
+        "url": "https://archive.mozilla.org/pub/firefox/releases/153.9.0esr/win64/en-US/Firefox%20Setup%20153.9.0esr.msi",
+        "sha256": "95c86460805b0e65246c4942ba69d311f781934e8e5f1d288903b1f264c6b9d5",
+        "bytes": 90308608,
+        "exe": "firefox.exe"
+      }
+    }
+  },
+  {
+    "id": "libreoffice",
+    "name": "LibreOffice",
+    "group": "recommended",
+    "category": "Офис",
+    "family": "Офис",
+    "description": "Документы, таблицы и презентации. Большой пакет. Win32 у издателя устаревает.",
+    "version": "26.8.3",
+    "license": "MPL-2.0/LGPL-3.0-or-later",
+    "source": "https://www.libreoffice.org/get-help/system-requirements/",
+    "kind": "msi",
+    "requirements": "1,5 ГБ свободного места для установки по требованиям издателя.",
+    "minBuild": 19045,
+    "detect": [
+      "LibreOffice/program/soffice.exe"
+    ],
+    "purposes": [
+      "Office"
+    ],
+    "legacy": false,
+    "msi": "default",
+    "variants": {
+      "x86": {
+        "url": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86/LibreOffice_26.8.3_Win_x86.msi",
+        "sha256": "8e8ee9b6be9f7314f67254a83b4313648f9785eb89b42a5118fbcbfea61887a0",
+        "bytes": 354271232,
+        "exe": "soffice.exe"
+      },
+      "x64": {
+        "url": "https://download.documentfoundation.org/libreoffice/stable/26.8.3/win/x86_64/LibreOffice_26.8.3_Win_x86-64.msi",
+        "sha256": "0e6918c273eabbdbbd800ee0dacbbf130a14c13c2e4cec861b06dd59e015bf94",
+        "bytes": 376311808,
+        "exe": "soffice.exe"
+      }
+    }
+  },
+  {
+    "id": "vlc",
+    "name": "VLC",
+    "group": "recommended",
+    "category": "Видео",
+    "family": "Видео",
+    "description": "Портативный проигрыватель видео и аудио.",
+    "version": "3.0.24",
+    "license": "GPL-2.0-or-later/LGPL-2.1-or-later",
+    "source": "https://www.videolan.org/vlc/",
+    "kind": "zip",
+    "requirements": "Около 200 МиБ для распакованной копии. Устойчивость видео зависит от кодека и GPU.",
+    "minBuild": 19045,
+    "detect": [
+      "VideoLAN/VLC/vlc.exe"
+    ],
+    "purposes": [
+      "Media"
+    ],
+    "legacy": true,
+    "variants": {
+      "x86": {
+        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/win32/vlc-3.0.24-win32.zip",
+        "sha256": "8511356afd680817f3aea624c63032d0936f3d77b2175fb36c8fc16adf9744e8",
+        "bytes": 81365541,
+        "exe": "vlc-3.0.24/vlc.exe"
+      },
+      "x64": {
+        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.24/win64/vlc-3.0.24-win64.zip",
+        "sha256": "fcf30850371ad10c9373cc4f0f4501e7dee49e3e9ae9f20c72fb2661a1ca6323",
+        "bytes": 82765861,
+        "exe": "vlc-3.0.24/vlc.exe"
+      }
+    }
+  },
+  {
+    "id": "windirstat",
+    "name": "WinDirStat",
+    "group": "recommended",
+    "category": "Диски",
+    "family": "Диски",
+    "description": "Показывает, какие папки и файлы занимают место.",
+    "version": "2.9.3",
+    "license": "GPL-3.0-or-later",
+    "source": "https://windirstat.net/download",
+    "kind": "zip",
+    "requirements": "Около 8 МиБ для распаковки. Глубокое сканирование больших HDD может занять время.",
+    "minBuild": 19045,
+    "detect": [
+      "WinDirStat/WinDirStat.exe"
+    ],
+    "purposes": [
+      "General"
+    ],
+    "legacy": true,
+    "variants": {
+      "x86": {
+        "url": "https://github.com/windirstat/windirstat/releases/download/release%2Fv2.9.3/WinDirStat.zip",
+        "sha256": "c980fee14389eb3a160415b0a07361900f3630f232501884863fec40f369a4a4",
+        "bytes": 3784535,
+        "exe": "x86/WinDirStat.exe"
+      },
+      "x64": {
+        "url": "https://github.com/windirstat/windirstat/releases/download/release%2Fv2.9.3/WinDirStat.zip",
+        "sha256": "c980fee14389eb3a160415b0a07361900f3630f232501884863fec40f369a4a4",
+        "bytes": 3784535,
+        "exe": "x64/WinDirStat.exe"
+      }
+    }
+  },
+  {
+    "id": "coreinfo",
+    "name": "Sysinternals Coreinfo",
+    "group": "recommended",
+    "category": "Диагностика",
+    "family": "Диагностика",
+    "description": "Топология CPU, кэши и инструкции процессора.",
+    "version": "4.02",
+    "license": "Microsoft Sysinternals Software License Terms",
+    "source": "https://learn.microsoft.com/en-us/sysinternals/downloads/coreinfo",
+    "kind": "zip",
+    "requirements": "Для части аппаратных данных нужны права администратора. При первом запуске действуют условия издателя.",
+    "minBuild": 19045,
+    "detect": [],
+    "purposes": [
+      "General",
+      "Gaming"
+    ],
+    "legacy": true,
+    "variants": {
+      "x86": {
+        "url": "https://download.sysinternals.com/files/Coreinfo.zip",
+        "sha256": "da7d48956d66cfc2ac3766c30e7f46209cdc5824eb25b1bbd4cb10f124b2d7a4",
+        "bytes": 3182276,
+        "exe": "CoreinfoEx.exe"
+      },
+      "x64": {
+        "url": "https://download.sysinternals.com/files/Coreinfo.zip",
+        "sha256": "da7d48956d66cfc2ac3766c30e7f46209cdc5824eb25b1bbd4cb10f124b2d7a4",
+        "bytes": 3182276,
+        "exe": "CoreinfoEx64.exe"
       }
     }
   }
