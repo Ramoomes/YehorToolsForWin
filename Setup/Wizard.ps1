@@ -215,7 +215,7 @@ function Save-YtfWizardResult($Session, [string]$SetupState, $Platform, $After, 
         $extra = [ordered]@{
             SessionId = $Session.Id; Preset = $Session.Preset; Purpose = $Session.Purpose
             Applications = @($Session.Apps | Select-Object Id,Status,Code)
-            Maintenance = if ($Session.Maintenance) { $Session.Maintenance | Select-Object Drive,Action,Status,Code }
+            Maintenance = $(if ($Session.Maintenance) { $Session.Maintenance | Select-Object Drive,Action,Status,Code })
             StartedUtc = $Session.StartedUtc; Outcome = $Outcome
         }
         $report = Save-YtfRun $SetupState $Platform $Session.Before $after $Session.Operations $Session.Revision -Details $extra -ReportId $Session.ReportId

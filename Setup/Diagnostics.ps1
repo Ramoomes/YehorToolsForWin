@@ -55,15 +55,15 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
         $freeBytes = $Inventory.SystemFreeBytes
     }
     [pscustomobject]@{
-        CpuPercent = if ($cpu.Count -eq $Samples) { [Math]::Round(($cpu | Measure-Object -Average).Average, 1) }
-        DiskBytesPerSecond = if ($disk.Count -eq $Samples) { [Math]::Round(($disk | Measure-Object -Average).Average) }
-        UsedRamMiB = if ($os.TotalVisibleMemorySize -gt 0 -and $null -ne $os.FreePhysicalMemory) {
+        CpuPercent = $(if ($cpu.Count -eq $Samples) { [Math]::Round(($cpu | Measure-Object -Average).Average, 1) })
+        DiskBytesPerSecond = $(if ($disk.Count -eq $Samples) { [Math]::Round(($disk | Measure-Object -Average).Average) })
+        UsedRamMiB = $(if ($os.TotalVisibleMemorySize -gt 0 -and $null -ne $os.FreePhysicalMemory) {
             [Math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1024)
-        }
-        AvailableRamMiB = if ($memory.Count -eq $Samples) { [Math]::Round(($memory | Measure-Object AvailableMBytes -Average).Average) }
-        CommittedMiB = if ($memory.Count -eq $Samples) { [Math]::Round(($memory | Measure-Object CommittedBytes -Average).Average / 1MB) }
-        CommitLimitMiB = if ($memory.Count -eq $Samples) { [Math]::Round(($memory | Measure-Object CommitLimit -Minimum).Minimum / 1MB) }
-        PageInputPerSecond = if ($memory.Count -eq $Samples) { [Math]::Round(($memory | Measure-Object PagesInputPersec -Average).Average, 1) }
+        })
+        AvailableRamMiB = $(if ($memory.Count -eq $Samples) { [Math]::Round(($memory | Measure-Object AvailableMBytes -Average).Average) })
+        CommittedMiB = $(if ($memory.Count -eq $Samples) { [Math]::Round(($memory | Measure-Object CommittedBytes -Average).Average / 1MB) })
+        CommitLimitMiB = $(if ($memory.Count -eq $Samples) { [Math]::Round(($memory | Measure-Object CommitLimit -Minimum).Minimum / 1MB) })
+        PageInputPerSecond = $(if ($memory.Count -eq $Samples) { [Math]::Round(($memory | Measure-Object PagesInputPersec -Average).Average, 1) })
         Processes = $processes
         RunningServices = $running
         StartupEntries = $startupEntries
@@ -167,7 +167,7 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
             Get-PhysicalDisk -ErrorAction Stop | ForEach-Object {
                 [pscustomobject]@{
                     Name = $_.FriendlyName
-                    Media = if ([string]$_.MediaType -in @('SSD', 'HDD', 'SCM')) { [string]$_.MediaType } else { 'Unknown' }
+                    Media = $(if ([string]$_.MediaType -in @('SSD', 'HDD', 'SCM')) { [string]$_.MediaType } else { 'Unknown' })
                     Bus = [string]$_.BusType
                     Health = [string]$_.HealthStatus
                     IsSystemDisk = [bool]($systemDisk -and $systemDisk -eq $_.UniqueId)
@@ -207,16 +207,16 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
         $restart = Get-YtfDiagnosticProbe 'restart' { Get-YtfRestartEvidence } $problems
         $inventory = @{
             OperatingSystem = $os
-            ProcessCount = if ($processSnapshot.Count) { $processSnapshot.Count }
-            KnownBackgroundProcesses = if ($processSnapshot.Count -and $problems.ToArray().Module -notcontains 'known-background-apps') {
+            ProcessCount = $(if ($processSnapshot.Count) { $processSnapshot.Count })
+            KnownBackgroundProcesses = $(if ($processSnapshot.Count -and $problems.ToArray().Module -notcontains 'known-background-apps') {
                 [int](($browserBackground | Where-Object BackgroundOnly | Measure-Object Processes -Sum).Sum)
-            }
-            PageFileUsedMiB = if ($problems.ToArray().Module -notcontains 'pagefile') { [int](($page | Measure-Object CurrentUsage -Sum).Sum) }
-            SystemFreeBytes = if ($systemVolume.Count -eq 1) { $systemVolume[0].FreeSpace }
-            RunningServices = if (-not ($problems.ToArray().Module -contains 'services')) {
+            })
+            PageFileUsedMiB = $(if ($problems.ToArray().Module -notcontains 'pagefile') { [int](($page | Measure-Object CurrentUsage -Sum).Sum) })
+            SystemFreeBytes = $(if ($systemVolume.Count -eq 1) { $systemVolume[0].FreeSpace })
+            RunningServices = $(if (-not ($problems.ToArray().Module -contains 'services')) {
                 @($services | Where-Object State -eq 'Running').Count
-            }
-            StartupEntries = if ($startupAvailable) { $startup.Count }
+            })
+            StartupEntries = $(if ($startupAvailable) { $startup.Count })
         }
         $metrics = Get-YtfMetrics $problems -Inventory $inventory
         $findings = @()
@@ -253,7 +253,7 @@ function Get-YtfDiagnostics($Platform, [string]$Purpose = 'General') {
             Restart = $restart
             GraphicsEvidence = Get-YtfGraphicsEvidence $gpu
             Gpu = $gpu
-            TotalRamMiB = if ($os.TotalVisibleMemorySize -gt 0) { [Math]::Round($os.TotalVisibleMemorySize / 1024) }
+            TotalRamMiB = $(if ($os.TotalVisibleMemorySize -gt 0) { [Math]::Round($os.TotalVisibleMemorySize / 1024) })
             Volumes = $volumes
             PhysicalDisks = $disks
             Services = $services
@@ -282,8 +282,8 @@ function Compare-YtfMetrics($Before, $After) {
         $result[$name] = [pscustomobject]@{
             Before = $left
             After = $right
-            Delta = if ($null -ne $left -and $null -ne $right) { [Math]::Round($right - $left, 1) }
-            Evidence = if ($null -eq $left -or $null -eq $right) { 'unavailable' } else { 'observed' }
+            Delta = $(if ($null -ne $left -and $null -ne $right) { [Math]::Round($right - $left, 1) })
+            Evidence = $(if ($null -eq $left -or $null -eq $right) { 'unavailable' } else { 'observed' })
         }
     }
     return [pscustomobject]$result
@@ -503,7 +503,7 @@ function Get-YtfPurposeHint([string[]]$ProcessNames) {
     if ($likely.Count -eq 1) {
         return [pscustomobject]@{ Purpose = $likely[0]; Evidence = $signals[$likely[0]]; Confidence = 'process-snapshot' }
     }
-    [pscustomobject]@{ Purpose = 'General'; Evidence = @(); Confidence = if ($likely.Count) { 'mixed' } else { 'unknown' } }
+    [pscustomobject]@{ Purpose = 'General'; Evidence = @(); Confidence = $(if ($likely.Count) { 'mixed' } else { 'unknown' }) }
 }
 
 function Get-YtfRestartEvidence {

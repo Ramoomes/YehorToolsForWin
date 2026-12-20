@@ -7,14 +7,14 @@
     "Restore-YehorSetup.ps1": "e3f99cfa8af9639d34a29a2da1e18b126536bba63d335edfb9c29764b280469e",
     "Setup/Platform.ps1": "9d9643184237c85fdc1d208bb93252c8e0b5be14e1d0fc2c3798485a04ff2c91",
     "Setup/Adapters.ps1": "11a4d5595a5101eb1c2b2a89f6c9ef3992c9eb40978b64b26644fb6e5d6dccec",
-    "Setup/Engine.ps1": "5648c2f56f39c4510376deb2381805b3e11bbdb29ae0a577fe5783c135179cf2",
+    "Setup/Engine.ps1": "57ee8e25f10bbcaabb4f6bcd094d987779be9f15a8bdbf488e33cfbf83bc0ce0",
     "Setup/Catalog.ps1": "0e9db6bd2c1deefb589d36345b9a8399b31ab91f651a4c3e3c21939f91e7624e",
-    "Setup/Diagnostics.ps1": "c7c4565ed88ad572691fff305baaa9d941b5c69a2c4c05bd47501c8bebdf606a",
+    "Setup/Diagnostics.ps1": "27a00ba1a1b185d58241b17d200323241817ef76074446d35bcc9df58d7f2a5f",
     "Setup/Console.ps1": "b4ddf0ff5e7087f16bdb41ea7fae1a2ad9b0cd9da2021c2264bf96fb771218f6",
     "Setup/Reports.ps1": "b898af7336171cf2e7171e0fda4dd1ab8a5d157818d1d025940ae46a6a0420d7",
-    "Setup/Startup.ps1": "3bd773b1fa9c37e47106a685cc6e9766e9549332dfe28e7f299a4fa1e9f0a9d9",
+    "Setup/Startup.ps1": "9aab1fb52d8809d7df0c4d96acbb7124e3d5e4116278c1db87e4206b61735b0c",
     "Setup/Maintenance.ps1": "96d53f3e10b6ee6e5b79b4305030d869d4ecad844dd752474973fd213c3b5d9e",
-    "Setup/Wizard.ps1": "542e68e3bb9408fb015b69992df8672c4c28ea599d3d764becdb5e7407bf557b",
+    "Setup/Wizard.ps1": "d9399add44ec8d69bb7409f4dc85818a5a8c9e5a133328a68aaf8df94d5919f2",
     "Catalog/Applications.ps1": "5a1dd93e655b81a0f1f1090f501b8baa44655dc28f8bae4daeffaf18c203c55c"
   }
 }

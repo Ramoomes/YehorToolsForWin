@@ -178,7 +178,7 @@ function Invoke-YtfApply($Platform, [string]$State, [string]$Owner, [object[]]$S
         }
         if ($journal.Transactions.Count -ge 512) { throw 'Восстановите старые настройки перед созданием новой операции.' }
         $transaction = [pscustomobject]@{
-            Id = if ($OperationId) { $OperationId } else { [guid]::NewGuid().ToString('N') }
+            Id = $(if ($OperationId) { $OperationId } else { [guid]::NewGuid().ToString('N') })
             StartedUtc = [DateTime]::UtcNow.ToString('o')
             Entries = @()
         }

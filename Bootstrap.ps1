@@ -102,6 +102,21 @@ function Assert-YtfBundle([string]$Directory) {
 }
 function Start-YtfRelease([string]$Directory) {
     Assert-YtfBundle $Directory
+    if ($SelfTest) {
+        $scripts = @('Bootstrap.ps1') + @($files -like '*.ps1')
+        $failures = @(foreach ($path in $scripts) {
+            # A network bundle carries only the manifest payload, not the already-running bootstrap.
+            $scriptFile = if ($path -eq 'Bootstrap.ps1') { $PSCommandPath } else { Join-Path $Directory $path }
+            $tokens = $null
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($scriptFile, [ref]$tokens, [ref]$parseErrors)
+            foreach ($parseError in $parseErrors) {
+                '{0}:{1}:{2}: {3}' -f $path, $parseError.Extent.StartLineNumber, $parseError.Extent.StartColumnNumber, $parseError.Message
+            }
+        })
+        if ($failures.Count) { throw ("PowerShell syntax check failed:" + [Environment]::NewLine + ($failures -join [Environment]::NewLine)) }
+        Write-Output "Syntax: $($scripts.Count)/$($scripts.Count) PowerShell files (PowerShell $($PSVersionTable.PSVersion))"
+    }
     $options = @{ SelfTest = $SelfTest; Wizard = $Wizard; GatewayUri = $GatewayUri }
     if ($StateRoot) { $options.StateRoot = $StateRoot }
     if ($ExpectedRevision) { $options.Revision = $ExpectedRevision }

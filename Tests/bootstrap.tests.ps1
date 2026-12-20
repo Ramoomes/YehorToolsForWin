@@ -39,7 +39,7 @@ try {
         "ok $script:checks - $Message"
     }
     $output = & $loader -SelfTest
-    Check ($output.Count -eq 2) 'local bootstrap verifies both entry points'
+    Check ($output.Count -eq 3 -and $output[0] -like 'Syntax: 15/15 PowerShell files*') 'local bootstrap parses all shipped PowerShell scripts and verifies both entry points'
     [void][IO.Directory]::CreateDirectory($temp)
     $tokens = $null
     $errors = $null
@@ -53,10 +53,10 @@ try {
     $directory = Join-Path $temp 'verified'
     $options = @{ SelfTest=$true; ExpectedRevision=$rev; ManifestSha256=$manifestHash; GatewayUri='https://ytf.test'; InstallRoot=$directory }
     $output = & $fixture @options
-    Check ($output.Count -eq 2 -and $mock.ManifestRequests -eq 1 -and $mock.BundleRequests -eq 1 -and
+    Check ($output.Count -eq 3 -and $mock.ManifestRequests -eq 1 -and $mock.BundleRequests -eq 1 -and
         (Test-Path -LiteralPath (Join-Path $directory "$rev/Restore-YehorSetup.ps1"))) 'cold process authenticates manifest and installs its complete pinned bundle'
     $output = & $fixture @options
-    Check ($output.Count -eq 2 -and $mock.ManifestRequests -eq 1 -and $mock.BundleRequests -eq 1) 'cached release starts without network'
+    Check ($output.Count -eq 3 -and $mock.ManifestRequests -eq 1 -and $mock.BundleRequests -eq 1) 'cached release starts without network'
     $file = Join-Path $directory "$rev/Setup/Engine.ps1"
     [IO.File]::WriteAllText($file,'bad cache')
     $rejected = $false
@@ -86,6 +86,26 @@ try {
     $null = [Management.Automation.Language.Parser]::ParseInput($command, [ref]$tokens, [ref]$errors)
     Check (-not $errors.Count -and $command -notmatch '[\r\n]' -and $command.Contains($manifestHash) -and
         $command.Contains((Get-FileHash -LiteralPath $loader -Algorithm SHA256).Hash)) 'one-line command parses and pins loader and manifest independently'
+    # The local fixture has matching file hashes so only the syntax check can reject it.
+    $syntaxFixture = Join-Path $temp 'syntax-fixture'
+    $broken = @('Restore-YehorSetup.ps1','Setup/Wizard.ps1')
+    $fixtureManifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($path in @('Bootstrap.ps1') + @($fixtureManifest.Files.PSObject.Properties.Name)) {
+        $target = Join-Path $syntaxFixture $path
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+        if ($path -in $broken) {
+            [IO.File]::WriteAllText($target, 'function {')
+            $fixtureManifest.Files.PSObject.Properties[$path].Value = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash
+        } else {
+            [IO.File]::Copy((Join-Path $root $path), $target)
+        }
+    }
+    $fixtureManifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $syntaxFixture 'Catalog/release-files.json') -Encoding UTF8
+    $beforeError = @()
+    $rejected = $false
+    try { & (Join-Path $syntaxFixture 'Bootstrap.ps1') -SelfTest | ForEach-Object { $beforeError += $_ } }
+    catch { $rejected = $_.Exception.Message -like '*Restore-YehorSetup.ps1:*' -and $_.Exception.Message -like '*Setup/Wizard.ps1:*' }
+    Check ($rejected -and -not $beforeError.Count) 'syntax check reports both files and stops before running either entry point'
     "Bootstrap: $checks checks passed"
 } finally {
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }

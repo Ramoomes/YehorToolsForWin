@@ -62,7 +62,7 @@ function Get-YtfTaskSnapshot($Rule) {
         KeyExists = $true; Exists = $true; Kind = 'TaskEnabled'; Value = [int]$task.Settings.Enabled
         Binding = Get-YtfTaskFingerprint ($task.TaskPath + $task.TaskName) $xml
         TaskName = $task.TaskName; TaskPath = $task.TaskPath
-        Eligibility = if ($task.State -eq 'Running') { 'scheduled-task-running' }
+        Eligibility = $(if ($task.State -eq 'Running') { 'scheduled-task-running' })
     }
 }
 
