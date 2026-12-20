@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)][string]$OutputPath
 )
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -AssemblyName System.IO.Compression
 $root = Split-Path -Parent $PSScriptRoot
 $manifestPath = Join-Path $root 'Catalog/release-files.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -72,7 +72,7 @@ if (-not [IO.Directory]::Exists($destination)) {
             throw 'Укажите локальный диск со свободными 16 МиБ через -InstallRoot.'
         }
     }
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression
     $payload = [Convert]::FromBase64String(@"
 __PAYLOAD__
 "@)

@@ -85,11 +85,19 @@ try {
 
     $testPackage = Join-Path $temp 'YehorToolsForWin-Test.ps1'
     $cache = Join-Path $temp 'cache'
-    $null = & (Join-Path $root 'Tools/New-OfflinePackage.ps1') -Revision $rev -OutputPath $testPackage
-    $output = & $testPackage -SelfTest -InstallRoot $cache
-    Assert-RC ($output.Count -eq 2 -and (Test-Path -LiteralPath (Join-Path $cache "$rev/Catalog/release-files.json"))) 'offline package runs both basic checks'
-    $rerun = & $testPackage -SelfTest -InstallRoot $cache
-    Assert-RC ($rerun.Count -eq 2) 'offline package reuses a verified version'
+    $engine = (Get-Process -Id $PID).Path
+    $generator = Join-Path $root 'Tools/New-OfflinePackage.ps1'
+    $null = & $engine -NoProfile -NonInteractive -File $generator -Revision $rev -OutputPath $testPackage
+    Assert-RC ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($testPackage)) 'offline package builds in a clean PowerShell process'
+    $entry = Get-Content -LiteralPath $testPackage -Raw
+    $load = $entry.IndexOf("Add-Type -AssemblyName System.IO.Compression`n", [StringComparison]::Ordinal)
+    $open = $entry.IndexOf('[IO.Compression.ZipArchive]::new', [StringComparison]::Ordinal)
+    Assert-RC ($load -ge 0 -and $open -gt $load) 'offline entry loads the framework assembly before opening its ZIP archive'
+    $output = & $engine -NoProfile -NonInteractive -File $testPackage -SelfTest -InstallRoot $cache
+    Assert-RC ($LASTEXITCODE -eq 0 -and $output.Count -eq 2 -and
+        (Test-Path -LiteralPath (Join-Path $cache "$rev/Catalog/release-files.json"))) 'offline package runs both basic checks in a clean process'
+    $rerun = & $engine -NoProfile -NonInteractive -File $testPackage -SelfTest -InstallRoot $cache
+    Assert-RC ($LASTEXITCODE -eq 0 -and $rerun.Count -eq 2) 'offline package reuses a verified version'
     [IO.File]::WriteAllText((Join-Path $cache "$rev/Bootstrap.ps1"),'throw "untrusted"')
     $rejected = $false
     try { & $testPackage -SelfTest -InstallRoot $cache } catch { $rejected = $_.Exception.Message -notlike '*untrusted*' }
