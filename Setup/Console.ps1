@@ -1,4 +1,86 @@
-﻿function Show-YtfDiagnostics($Data) {
+﻿function Get-YtfUiStatus([string]$Status) {
+    switch -Exact ($Status) {
+        ready { 'готово к установке' }
+        installed { 'установлено' }
+        'requires-admin' { 'необходимы права администратора' }
+        'already-set' { 'уже настроено' }
+        'already-present' { 'уже установлено' }
+        'not-present' { 'не обнаружено' }
+        unsupported { 'не поддерживается' }
+        skipped { 'пропущено' }
+        failed { 'ошибка' }
+        error { 'ошибка' }
+        pending { 'ожидает выполнения' }
+        downloading { 'загрузка' }
+        running { 'выполняется' }
+        'waiting-reboot' { 'ожидает перезагрузки' }
+        interrupted { 'прервано, требуется восстановление' }
+        ok { 'выполнено' }
+        applied { 'применено и проверено' }
+        'shortcut-unavailable-or-conflict' { 'ярлык недоступен или обнаружен конфликт' }
+        'changed-since-preview' { 'состояние изменилось после просмотра' }
+        'recover-before-retry' { 'восстановите исходное состояние перед повтором' }
+        'read-failed' { 'чтение недоступно' }
+        ineligible { 'условия применения не выполнены' }
+        selected { 'выбрано' }
+        completed { 'завершено' }
+        'restart-required' { 'нужна перезагрузка' }
+        'verified-after-reboot' { 'проверено после перезагрузки' }
+        'verify-failed-after-reboot' { 'установка после перезагрузки не подтверждена' }
+        'verified-path' { 'программа обнаружена' }
+        verified { 'результат проверен' }
+        'package-changed' { 'пакет изменился с момента подтверждения' }
+        'retry-declined' { 'повтор установки отменён' }
+        'found-after-interruption' { 'программа обнаружена после прерывания' }
+        'interrupted-result-unknown' { 'результат прерванной операции неизвестен' }
+        'insufficient-space' { 'на диске библиотеки не хватает места' }
+        'insufficient-system-space' { 'на системном диске не хватает места' }
+        'signature-untrusted' { 'не удалось подтвердить подпись издателя' }
+        'reboot-state-unavailable' { 'состояние перезагрузки недоступно' }
+        'download-failed' { 'загрузка не удалась' }
+        'hash-failed' { 'контрольная сумма не совпала' }
+        'signature-failed' { 'проверка подписи не удалась' }
+        'install-failed' { 'установка не удалась' }
+        'prepare-failed' { 'невозможно подготовить установку' }
+        'verify-failed' { 'результат не подтверждён' }
+        'maintenance-failed' { 'обслуживание не удалось' }
+        'folder-exists' { 'папка программы уже существует' }
+        'executable-not-found' { 'исполняемый файл не обнаружен' }
+        'Defrag' { 'дефрагментация HDD' }
+        'ReTrim' { 'повторная отправка TRIM' }
+        'Prepared' { 'план сохранён' }
+        'Optimizing' { 'настройка Windows' }
+        'Maintaining' { 'обслуживание диска' }
+        'Installing' { 'установка программ' }
+        'Measuring' { 'повторная диагностика' }
+        default { if ($Status) { "см. код в отчёте ($Status)" } }
+    }
+}
+
+function Write-YtfConsoleLine([string]$Text, [ConsoleColor]$Color = 'Cyan') {
+    try {
+        if ([Console]::IsOutputRedirected -or $Host.UI.RawUI.BackgroundColor -eq $Color) { Write-Host $Text; return }
+    } catch { Write-Host $Text; return }
+    Write-Host $Text -ForegroundColor $Color
+}
+
+function Write-YtfStatusLine([string]$Text, [string]$Status) {
+    $color = switch ($Status) {
+        { $_ -in 'installed','ok','applied','already-set' } { 'Green' }
+        { $_ -in 'requires-admin','waiting-reboot','pending','interrupted' } { 'Yellow' }
+        { $_ -in 'failed','error' } { 'Red' }
+        { $_ -in 'skipped','unsupported','not-present' } { 'Gray' }
+        default { 'Cyan' }
+    }
+    Write-YtfConsoleLine $Text $color
+}
+
+function Write-YtfWizardStage([int]$Step, [string]$Title) {
+    Write-Host ''
+    Write-YtfConsoleLine "Мастер настройки | $Step/10 | $Title"
+}
+
+function Show-YtfDiagnostics($Data) {
     Write-Host "Windows: $($Data.Platform.Name), $($Data.Platform.Architecture), сборка $($Data.Platform.Build)"
     Write-Host "CPU: $(($Data.Cpu.Name) -join ', ')"
     Write-Host "GPU: $(($Data.Gpu.Name) -join ', ')"
@@ -11,7 +93,9 @@
             Write-Host "$($volume.DeviceID) свободно $([Math]::Round($volume.FreeSpace / 1GB, 1)) ГиБ"
         }
     }
-    Write-Host "Нагрузка CPU (%): $($Data.Metrics.CpuPercent) | Процессы: $($Data.Metrics.Processes) | Автозагрузка: $($Data.Startup.Count)"
+    $cpuLoad = if ($null -eq $Data.Metrics.CpuPercent) { 'Недоступно' }
+        else { "$($Data.Metrics.CpuPercent)% ($($Data.Metrics.CpuSampleCount)/$($Data.Metrics.Samples) замеров)" }
+    Write-Host "Нагрузка CPU: $cpuLoad | Процессы: $($Data.Metrics.Processes) | Автозагрузка: $($Data.Startup.Count)"
     if ($Data.Metrics.CommitLimitMiB -gt 0) {
         Write-Host "Выделенная память: $($Data.Metrics.CommittedMiB) / $($Data.Metrics.CommitLimitMiB) МиБ"
     }
@@ -42,7 +126,7 @@ function Get-YtfPlanStatus($Item) {
             else { 'готово к применению' }
         }
         'already-set' { 'уже настроено' }
-        'not-present' { 'нет активной записи' }
+        'not-present' { Get-YtfUiStatus $Item.Status }
         'missing-key' { 'раздел недоступен' }
         'managed' { 'действует существующая политика' }
         'managed-computer' { 'компьютер в управляемой среде' }
@@ -69,7 +153,7 @@ function Get-YtfPlanStatus($Item) {
         'scheduled-candidate-unavailable' { 'не найдено ровно одно подходящее задание текущего пользователя' }
         'scheduled-task-running' { 'задание выполняется' }
         'startup-folder-unavailable' { 'папка автозагрузки недоступна или перенаправлена' }
-        'shortcut-unavailable-or-conflict' { 'ярлык отсутствует или обнаружен конфликт' }
+        'shortcut-unavailable-or-conflict' { Get-YtfUiStatus $Item.Status }
         'not-on-laptop-ac' { 'питание ноутбука от сети не подтверждено' }
         'battery-unavailable' { 'аккумулятор не обнаружен' }
         'not-on-battery' { 'работа от аккумулятора не подтверждена' }
@@ -158,30 +242,34 @@ function Select-YtfPlan($Plan, [switch]$AllowCancel, [switch]$UseRecommendations
 }
 
 function Show-YtfRun($Report) {
+    Write-YtfConsoleLine "Отчёт YehorTools | $($Report.Version) | Windows $($Report.Platform.Build) $($Report.Platform.Architecture)"
     Write-Host "Применено: $(@($Report.Operations | Where-Object Status -eq 'applied').Count) из $(@($Report.Operations).Count)"
     foreach ($operation in $Report.Operations) {
-        $status = switch ($operation.Status) {
-            applied { 'применено и проверено' }
-            skipped { 'пропущено' }
-            interrupted { 'операция прервана, требуется восстановление' }
-            default { $operation.Status }
-        }
-        Write-Host "$($operation.Id): $status [$($operation.Code)]"
+        Write-YtfStatusLine "$($operation.Id): $(Get-YtfUiStatus $operation.Status) | $(Get-YtfUiStatus $operation.Code)" $operation.Status
     }
     if ($Report.Details) {
         if ($Report.Details.Outcome -eq 'cancelled') { Write-Host 'Оставшиеся действия отменены.' }
+        foreach ($finding in $Report.Details.Findings) { Write-Host "  $($finding.Message)" }
         if ($Report.Details.Maintenance) {
             $maintenance = $Report.Details.Maintenance
-            Write-Host "Обслуживание: $($maintenance.Drive) $($maintenance.Action) | $($maintenance.Status) [$($maintenance.Code)]"
+            Write-YtfStatusLine "Обслуживание: $($maintenance.Drive) $(Get-YtfUiStatus $maintenance.Action) | $(Get-YtfUiStatus $maintenance.Status) | $(Get-YtfUiStatus $maintenance.Code)" $maintenance.Status
         }
-        foreach ($app in $Report.Details.Applications) { Write-Host "$($app.Id): $($app.Status) [$($app.Code)]" }
+        foreach ($app in $Report.Details.Applications) {
+            Write-YtfStatusLine "$($app.Id): $(Get-YtfUiStatus $app.Status) | $(Get-YtfUiStatus $app.Code)" $app.Status
+        }
+        if ($Report.Details.PendingReboot -or @($Report.Details.Applications | Where-Object Status -eq 'waiting-reboot').Count) {
+            Write-YtfConsoleLine 'Ожидается перезагрузка Windows.' Yellow
+        }
     }
     if ($Report.Metrics) {
         Write-Host 'Изменения показателей за время сеанса зависят от текущей нагрузки.'
         $metrics = if ($Report.Metrics -is [Collections.IDictionary]) { [pscustomobject]$Report.Metrics } else { $Report.Metrics }
         foreach ($entry in $metrics.PSObject.Properties) {
             $value = $entry.Value
-            if ($null -ne $value.Delta) { Write-Host "  $($entry.Name): $($value.Before) → $($value.After) (Δ $($value.Delta))" }
+            if ($null -ne $value.Delta) {
+                $note = if ($value.Evidence -eq 'partial-sample') { ' | неполная выборка' }
+                Write-Host "  $($entry.Name): $($value.Before) → $($value.After) (Δ $($value.Delta))$note"
+            }
         }
     }
     if ($Report.ExpectedEffects.Count) {

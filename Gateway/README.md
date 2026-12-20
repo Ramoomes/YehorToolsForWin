@@ -80,3 +80,23 @@ wrangler d1 migrations apply yehortools-setup-alpha6 --local --config wrangler.a
 Выдача ограничена файлами выпуска и точной ревизией: `/rc1/<SHA>/bootstrap.ps1`, `/rc1/<SHA>/manifest.json` и `/rc1/<SHA>/bundle.json`. Команда сверяет свой SHA загрузчика. Загрузчик сверяет независимый SHA манифеста, затем хеш каждого файла. Маршруты прежних Alpha используют свои SHA и списки. Worker читает GitHub группами до пяти одновременных подключений. Выпуск проверяется на отдельном Worker до публикации команды.
 
 [Ограничения Workers](https://developers.cloudflare.com/workers/platform/limits/) · [Переносимый запуск](../FIRST-RUN.md)
+
+## RC2: статическая выдача
+
+RC2 использует отдельный Worker yehortools-rc2-delivery с конфигурацией Gateway/wrangler.rc2.jsonc. Конфигурация обслуживает статические файлы без Worker-скрипта, PAT, D1, Cron и POST-маршрутов. Cloudflare описывает запросы к статическим ресурсам как бесплатные. Тариф и доступ аккаунта нужно проверить до развёртывания. [Тарифы статических файлов](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/)
+
+Из чистого checkout проверенной ревизии выполните:
+
+~~~powershell
+$revision = git rev-parse HEAD
+.\Tools\New-ReleaseManifest.ps1
+.\Tools\New-Rc2Distribution.ps1 -Revision $revision
+npx.cmd --yes wrangler@4.102.0 whoami
+npx.cmd --yes wrangler@4.102.0 deploy --config Gateway/wrangler.rc2.jsonc
+~~~
+
+Сборщик создаёт только Gateway/.rc2-public, а при существующем каталоге останавливается. Для нового выпуска собирайте в свежем checkout. Нужные предыдущие ревизии можно перенести в папку rc2 до деплоя, сверив сохранённые хеши. Не меняйте содержимое уже опубликованного пути с закреплённым SHA.
+
+Проверьте HTTPS-адрес из Wrangler. Запросите /version.json и сравните revision, version и хеши с локальными. По путям /rc2/<SHA>/bootstrap.ps1, /manifest.json и /bundle.json должны возвращаться файлы этого выпуска. Неведомый путь должен вернуть 404, POST не должен принимать отчёт. Проверьте самопроверку на отдельной машине, повтор после отключения сети и отказ на несовпадении хеша в тестовой выдаче. Рабочий публичный адрес и метрики Cloudflare фиксируйте только после проверки.
+
+Для пользовательской команды передайте фактический HTTPS-адрес в Tools/New-LaunchCommand.ps1 -Revision $revision -GatewayUri $origin. Добавьте -SelfTest для безопасного варианта. Команда строится из локального checkout и доверяет закреплённым хешам, а метаданные из /version.json служат только информацией.

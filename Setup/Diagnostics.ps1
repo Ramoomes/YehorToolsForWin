@@ -6,6 +6,7 @@
 
 function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
     $cpu = New-Object 'System.Collections.Generic.List[double]'
+    $cpuBusy = 0
     $disk = New-Object 'System.Collections.Generic.List[double]'
     $memory = New-Object 'System.Collections.Generic.List[object]'
     $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -14,7 +15,12 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
         $data = Get-YtfDiagnosticProbe 'cpu-load' {
             Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -OperationTimeoutSec 5 -ErrorAction Stop
         } $Problems
-        if ($null -ne $data.PercentProcessorTime) { $cpu.Add([double]$data.PercentProcessorTime) }
+        $load = $null
+        if ($null -ne $data.PercentProcessorTime) { $load = $data.PercentProcessorTime -as [double] }
+        if ($null -ne $load -and $load -ge 0 -and $load -le 100) {
+            $cpu.Add($load)
+            if ($load -ge 55) { $cpuBusy++ }
+        }
         $data = Get-YtfDiagnosticProbe 'disk-load' {
             Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'" -OperationTimeoutSec 5 -ErrorAction Stop
         } $Problems
@@ -55,7 +61,10 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
         $freeBytes = $Inventory.SystemFreeBytes
     }
     [pscustomobject]@{
-        CpuPercent = $(if ($cpu.Count -eq $Samples) { [Math]::Round(($cpu | Measure-Object -Average).Average, 1) })
+        CpuPercent = $(if ($cpu.Count) { [Math]::Round(($cpu | Measure-Object -Average).Average, 1) })
+        CpuSampleCount = $cpu.Count
+        CpuBusySamples = $cpuBusy
+        CpuSampleSource = $(if ($cpu.Count) { 'cim-processor-total' })
         DiskBytesPerSecond = $(if ($disk.Count -eq $Samples) { [Math]::Round(($disk | Measure-Object -Average).Average) })
         UsedRamMiB = $(if ($os.TotalVisibleMemorySize -gt 0 -and $null -ne $os.FreePhysicalMemory) {
             [Math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1024)
@@ -71,6 +80,7 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
         PageFileUsedMiB = $pageUsed
         SystemFreeBytes = $freeBytes
         Samples = $Samples
+        MemorySampleCount = $memory.Count
         SampleIntervalMs = 1000
         ProbeDurationMs = $timer.ElapsedMilliseconds
     }
@@ -79,47 +89,69 @@ function Get-YtfMetrics($Problems, [int]$Samples = 3, $Inventory) {
 function Get-YtfRecommendation($Data, [string]$Purpose = 'General') {
     $reasons = @()
     $score = 0
+    $metrics = $Data.Metrics
     $disks = @($Data.PhysicalDisks | Where-Object { $_.IsSystemDisk })
-    $bottlenecks = [ordered]@{ CPU = 'unknown'; Memory = 'unknown'; Disk = 'unknown'; Startup = 'unknown' }
+    $bottlenecks = [ordered]@{ CPU = 'unknown'; Memory = 'unknown'; Disk = 'unknown'; Startup = 'unknown'; SystemSpace = 'unknown' }
     $hdd = $disks.Count -eq 1 -and $disks[0].Media -eq 'HDD' -and $disks[0].Bus -ne 'NVMe'
     if ($hdd) { $score++; $reasons += 'Системный накопитель — HDD.' }
     elseif ($disks.Count -eq 1 -and $disks[0].Bus -eq 'NVMe') { $reasons += 'Системный накопитель — NVMe.' }
     elseif ($disks.Count -eq 1 -and $disks[0].Media -eq 'SSD') { $reasons += 'Системный накопитель — SSD.' }
+    else { $reasons += 'Тип системного накопителя не определён.' }
+
     $threads = ($Data.Cpu | Measure-Object NumberOfLogicalProcessors -Sum -ErrorAction SilentlyContinue).Sum
-    if ($null -ne $Data.Metrics.CpuPercent) { $bottlenecks.CPU = if ($Data.Metrics.CpuPercent -ge 55) { 'busy-when-sampled' } else { 'within-sample' } }
-    if ($threads -gt 0 -and $threads -le 4) { $score++; $reasons += "До четырёх логических потоков CPU ($threads)." }
-    $free = if ($null -ne $Data.Metrics.AvailableRamMiB) { $Data.Metrics.AvailableRamMiB }
-        elseif ($null -ne $Data.Metrics.UsedRamMiB -and $Data.TotalRamMiB -gt 0) { $Data.TotalRamMiB - $Data.Metrics.UsedRamMiB }
-    $memoryPressure = ($Data.TotalRamMiB -gt 0 -and $null -ne $free -and $free -lt 1024 -and $free / $Data.TotalRamMiB -lt 0.25) -or
-        ($Data.Metrics.CommitLimitMiB -gt 0 -and $Data.Metrics.CommittedMiB / $Data.Metrics.CommitLimitMiB -ge 0.8)
-    if ($memoryPressure) { $bottlenecks.Memory = 'pressure' }
-    elseif ($null -ne $free -or $Data.Metrics.CommitLimitMiB -gt 0) { $bottlenecks.Memory = 'within-sample' }
-    if ($memoryPressure) { $score += 2; $reasons += 'Замер показал дефицит доступной памяти или высокий commit.' }
-    elseif ($Data.TotalRamMiB -gt 0 -and $Data.TotalRamMiB -le 4500) { $score++; $reasons += 'Доступно около 4 ГиБ ОЗУ или меньше.' }
-    if ($null -ne $Data.Metrics.CpuPercent -and $Data.Metrics.CpuPercent -ge 55) {
-        $score++; $reasons += 'Во время замера CPU был занят не менее чем на 55%.'
-    }
-    if ($Data.StartupAvailable) { $bottlenecks.Startup = if ($Data.Startup.Count -ge 10) { 'many-entries' } else { 'within-heuristic' } }
-    if ($Data.StartupAvailable -and $Data.Startup.Count -ge 10) { $score++; $reasons += 'Найдено не менее десяти записей автозагрузки.' }
-    $storagePressure = $hdd -and $Data.Metrics.DiskBytesPerSecond -ge 3MB
-    if ($storagePressure) { $score++; $reasons += 'При замере заметна активность диска.' }
+    if ($threads -gt 0 -and $threads -le 4) { $score++; $reasons += "У процессора до четырёх логических потоков ($threads)." }
+    $lowRam = $Data.TotalRamMiB -gt 0 -and $Data.TotalRamMiB -le 4500
+    if ($lowRam) { $score++; $reasons += 'Компьютер располагает примерно 4 ГиБ ОЗУ или меньше.' }
+
+    if ($null -ne $metrics.CpuPercent) {
+        $repeatedCpuLoad = $metrics.CpuBusySamples -ge 2 -and $metrics.CpuBusySamples * 2 -ge $metrics.CpuSampleCount
+        if ($metrics.CpuPercent -ge 55) {
+            $bottlenecks.CPU = $(if ($repeatedCpuLoad) { 'repeated-in-sample' } else { 'busy-when-sampled' })
+            $reasons += 'Во время замера CPU был занят. Для подтверждения повторите диагностику в обычном режиме работы.'
+        } else { $bottlenecks.CPU = 'within-sample' }
+    } else { $reasons += 'Нагрузка CPU недоступна; оценка использует известные характеристики.' }
+
+    $free = if ($null -ne $metrics.AvailableRamMiB) { $metrics.AvailableRamMiB }
+        elseif ($null -ne $metrics.UsedRamMiB -and $Data.TotalRamMiB -gt 0) { $Data.TotalRamMiB - $metrics.UsedRamMiB }
+    $memoryPressure = ($Data.TotalRamMiB -gt 0 -and $null -ne $free -and
+        (($free -lt 1024 -and $free / $Data.TotalRamMiB -lt 0.25) -or ($free -lt 2048 -and $free / $Data.TotalRamMiB -lt 0.12))) -or
+        ($metrics.CommitLimitMiB -gt 0 -and $metrics.CommittedMiB / $metrics.CommitLimitMiB -ge 0.8)
+    if ($memoryPressure) {
+        $bottlenecks.Memory = 'pressure'
+        $reasons += 'Доступной памяти мало или выделенная память близка к пределу. Проверьте нагрузку фоновых приложений.'
+    } elseif ($null -ne $free -or $metrics.CommitLimitMiB -gt 0) { $bottlenecks.Memory = 'within-sample' }
+    if ($Data.StartupAvailable) { $bottlenecks.Startup = $(if ($Data.Startup.Count -ge 10) { 'many-entries' } else { 'within-heuristic' }) }
+    if ($bottlenecks.Startup -eq 'many-entries') { $reasons += 'В автозагрузке не менее десяти записей. Проверьте, какие программы нужны после входа.' }
+
+    $storagePressure = $hdd -and $null -ne $metrics.DiskBytesPerSecond -and $metrics.DiskBytesPerSecond -ge 3MB
     $diskWarning = @($disks | Where-Object Health -in @('Warning','Unhealthy')).Count -gt 0
-    if ($diskWarning) { $bottlenecks.Disk = 'reported-health-issue' }
-    elseif ($storagePressure) { $bottlenecks.Disk = 'busy-hdd-when-sampled' }
-    elseif ($null -ne $Data.Metrics.DiskBytesPerSecond) { $bottlenecks.Disk = 'measured' }
-    if ($diskWarning) { $reasons += 'Диск сообщает о проблеме. Интенсивное обслуживание исключается.' }
+    if ($diskWarning) {
+        $bottlenecks.Disk = 'reported-health-issue'
+        $reasons += 'Диск сообщает о проблеме. Интенсивное обслуживание исключается.'
+    } elseif ($storagePressure) {
+        $bottlenecks.Disk = 'busy-hdd-when-sampled'
+        $reasons += 'Во время замера HDD был занят. Проверьте источник дисковой активности.'
+    } elseif ($null -ne $metrics.DiskBytesPerSecond) { $bottlenecks.Disk = 'measured' }
+    if ($null -ne $metrics.SystemFreeBytes) {
+        $bottlenecks.SystemSpace = 'measured'
+        if ($metrics.SystemFreeBytes -lt 10GB) {
+            $bottlenecks.SystemSpace = 'low-free-space'
+            $reasons += 'На системном диске меньше 10 ГиБ. Проверьте свободное место перед установкой программ.'
+        }
+    }
     if ($Data.ComputerType -eq 'Mobile') { $reasons += 'Обнаружен ноутбук. Рекомендации по питанию зависят от батареи.' }
+
     $preset = 'Standard'
-    if ($score -ge 2) { $preset = 'Lightweight' }
+    if ($score -ge 2 -or $lowRam) { $preset = 'Lightweight' }
     $lowCapacityHdd = $hdd -and $Data.TotalRamMiB -ge 1500 -and $Data.TotalRamMiB -le 8500
-    if ($hdd -and -not $diskWarning -and ($memoryPressure -or $storagePressure) -and ($score -ge 4 -or $lowCapacityHdd)) { $preset = 'Legacy' }
+    if ($lowCapacityHdd -and -not $diskWarning -and ($memoryPressure -or $storagePressure)) { $preset = 'Legacy' }
+    if ($preset -eq 'Standard') { $reasons += 'По характеристикам подходит Standard. Проблемы текущей нагрузки показаны отдельно.' }
     $work = switch ($Purpose) {
         Office { 'Office сохраняет уведомления, синхронизацию и быстрый поиск.' }
         Media { 'Media сохраняет воспроизведение и нужные для него приложения.' }
         Gaming { 'Gaming сохраняет запуск игровых клиентов и отдельно рассматривает запись и оверлеи.' }
         default { 'General учитывает текущие задачи без предположений о назначении отдельных программ.' }
     }
-    if ($score -eq 0) { $reasons += 'Замер не показал достаточных признаков повышенной нагрузки.' }
     [pscustomobject]@{ Preset = $preset; Reasons = $reasons + $work; Score = $score; Pressure = $memoryPressure; DiskWarning = $diskWarning; Bottlenecks = [pscustomobject]$bottlenecks; Confidence = 'heuristic' }
 }
 
@@ -279,11 +311,15 @@ function Compare-YtfMetrics($Before, $After) {
     foreach ($name in @('CpuPercent', 'DiskBytesPerSecond', 'UsedRamMiB', 'AvailableRamMiB', 'CommittedMiB', 'CommitLimitMiB', 'PageInputPerSecond', 'Processes', 'RunningServices', 'StartupEntries', 'PageFileUsedMiB', 'KnownBackgroundProcesses', 'SystemFreeBytes', 'ProbeDurationMs')) {
         $left = $Before.$name
         $right = $After.$name
+        $partialCpu = $name -eq 'CpuPercent' -and (
+            ($Before.Samples -gt 0 -and $null -ne $Before.CpuSampleCount -and $Before.CpuSampleCount -lt $Before.Samples) -or
+            ($After.Samples -gt 0 -and $null -ne $After.CpuSampleCount -and $After.CpuSampleCount -lt $After.Samples)
+        )
         $result[$name] = [pscustomobject]@{
             Before = $left
             After = $right
             Delta = $(if ($null -ne $left -and $null -ne $right) { [Math]::Round($right - $left, 1) })
-            Evidence = $(if ($null -eq $left -or $null -eq $right) { 'unavailable' } else { 'observed' })
+            Evidence = $(if ($null -eq $left -or $null -eq $right) { 'unavailable' } elseif ($partialCpu) { 'partial-sample' } else { 'observed' })
         }
     }
     return [pscustomobject]$result

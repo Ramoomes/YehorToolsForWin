@@ -22,7 +22,7 @@ $files = @(
     'Setup/Platform.ps1', 'Setup/Adapters.ps1', 'Setup/Engine.ps1', 'Setup/Catalog.ps1', 'Setup/Diagnostics.ps1',
     'Setup/Console.ps1', 'Setup/Reports.ps1', 'Setup/Startup.ps1', 'Setup/Maintenance.ps1', 'Setup/Wizard.ps1', 'Catalog/Applications.ps1'
 )
-$releaseVersion = '0.1.0-rc.1'
+$releaseVersion = '0.1.0-rc.2'
 
 function Assert-YtfInstallPath([string]$Path) {
     for ($entry = $Path; $entry; $entry = Split-Path -Parent $entry) {
@@ -30,24 +30,52 @@ function Assert-YtfInstallPath([string]$Path) {
         if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Папка установки содержит перенаправление.' }
     }
 }
-function Get-YtfReleaseStorage {
-    if ($InstallRoot) { return [IO.Path]::GetFullPath($InstallRoot) }
+function Get-YtfReleaseStorage([string]$Revision, [string]$RequestedRoot) {
+    if ($RequestedRoot) { return [IO.Path]::GetFullPath($RequestedRoot) }
     $default = Join-Path $env:LOCALAPPDATA 'YehorToolsForWin/Versions'
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $default }
-    $disk = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($default))
-    if ($disk.DriveType -eq 'Fixed' -and [IO.Directory]::Exists((Join-Path $default $ExpectedRevision))) { return $default }
-    if ($disk.DriveType -eq 'Fixed' -and $disk.IsReady -and $disk.AvailableFreeSpace -ge 16MB) { return $default }
-    throw 'Для загрузки нужно 16 МиБ на локальном диске. Укажите папку другого диска параметром -InstallRoot.'
+    $drives = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady })
+    $defaultDrive = [IO.Path]::GetPathRoot($default)
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try { $alternateFolder = Join-Path 'YehorToolsForWin' ($sid.User.Value + '/Versions') }
+    finally { $sid.Dispose() }
+    $candidates = @(
+        foreach ($drive in $drives) {
+            $path = if ($drive.Name -ieq $defaultDrive) { $default } else { Join-Path $drive.Name $alternateFolder }
+            [pscustomobject]@{ Path = $path; Preferred = ($drive.Name -ieq $defaultDrive); Free = $drive.AvailableFreeSpace }
+        }
+    )
+    foreach ($candidate in $candidates) {
+        if ([IO.Directory]::Exists((Join-Path $candidate.Path $Revision))) {
+            Assert-YtfInstallPath (Join-Path $candidate.Path $Revision)
+            return $candidate.Path
+        }
+    }
+    foreach ($candidate in ($candidates | Where-Object Free -ge 16MB | Sort-Object Preferred,Free -Descending)) {
+        try {
+            Assert-YtfInstallPath $candidate.Path
+            [void][IO.Directory]::CreateDirectory($candidate.Path)
+            Assert-YtfInstallPath $candidate.Path
+            return $candidate.Path
+        } catch [UnauthorizedAccessException] {
+            Write-Verbose "На диске нет прав на создание папки версии: $($candidate.Path)"
+        } catch [IO.IOException] {
+            Write-Verbose "Не удалось создать папку версии: $($candidate.Path)"
+        }
+    }
+    throw 'Нужен локальный диск, доступный для записи, со свободными 16 МиБ. Можно указать -InstallRoot.'
 }
 function Get-YtfReleaseData([string]$Uri, [string]$Path, [int]$Limit) {
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $response = $null
         $output = $null
         $success = $false
+        $reading = $false
         $request = [Net.HttpWebRequest][Net.WebRequest]::Create($Uri)
         $request.AllowAutoRedirect = $false
         $request.Timeout = 15000
         $request.ReadWriteTimeout = 15000
+        $delay = $attempt * 2
         try {
             $response = $request.GetResponse()
             if ([int]$response.StatusCode -ne 200 -or $response.ContentLength -gt $Limit) { throw 'release-response-invalid' }
@@ -55,26 +83,48 @@ function Get-YtfReleaseData([string]$Uri, [string]$Path, [int]$Limit) {
             $output = [IO.File]::Open($Path, 'CreateNew', 'Write', 'None')
             $buffer = [byte[]]::new(32768)
             $total = 0
-            while (($count = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+            while ($true) {
+                $reading = $true
+                $count = $inputStream.Read($buffer, 0, $buffer.Length)
+                $reading = $false
+                if (-not $count) { break }
                 $total += $count
                 if ($total -gt $Limit) { throw 'release-response-too-large' }
                 $output.Write($buffer, 0, $count)
             }
-            if ($total -eq 0 -or ($response.ContentLength -ge 0 -and $total -ne $response.ContentLength)) { throw 'release-response-incomplete' }
+            if ($total -eq 0 -or ($response.ContentLength -ge 0 -and $total -ne $response.ContentLength)) {
+                throw [IO.EndOfStreamException]::new('release-response-incomplete')
+            }
             $success = $true
             return
-        } catch [Net.WebException] {
-            $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
-            if ($_.Exception.Response) { $_.Exception.Response.Dispose() }
-            if ($attempt -eq 3 -or ($code -ne 0 -and $code -notin 408,429,500,502,503,504)) {
-                throw "Не удалось загрузить выпуск. Код ответа: $code. Проверьте адрес шлюза и соединение."
+        } catch {
+            $failure = $_.Exception
+            while ($failure.InnerException -and $failure -isnot [Net.WebException] -and $failure -isnot [IO.IOException]) { $failure = $failure.InnerException }
+            $code = 0
+            $retry = $false
+            if ($failure -is [Net.WebException]) {
+                if ($failure.Response) {
+                    try {
+                        $code = [int]$failure.Response.StatusCode
+                        $seconds = 0
+                        if ([int]::TryParse($failure.Response.Headers['Retry-After'], [ref]$seconds)) {
+                            $delay = [Math]::Min(15, [Math]::Max($delay, $seconds))
+                        }
+                    } finally { $failure.Response.Dispose() }
+                }
+                $retry = $code -in 408,429,500,502,503,504 -or
+                    ($code -eq 0 -and $failure.Status -in 'Timeout','ConnectFailure','ConnectionClosed','ReceiveFailure','SendFailure','NameResolutionFailure','KeepAliveFailure')
+            } elseif ($failure -is [IO.EndOfStreamException] -or ($reading -and $failure -is [IO.IOException])) { $retry = $true }
+            if (-not $retry -or $attempt -eq 3) {
+                if ($failure -is [Net.WebException]) { throw "Не удалось загрузить выпуск. Код HTTP: $code. Проверьте адрес и подключение." }
+                throw
             }
         } finally {
             if ($output) { $output.Dispose() }
             if ($response) { $response.Dispose() }
             if ($output -and -not $success) { [IO.File]::Delete($Path) }
         }
-        Start-Sleep -Seconds ($attempt * 2)
+        Start-Sleep -Seconds $delay
     }
 }
 function Read-YtfReleaseManifest([string]$Path) {
@@ -118,6 +168,10 @@ function Start-YtfRelease([string]$Directory) {
         Write-Output "Syntax: $($scripts.Count)/$($scripts.Count) PowerShell files (PowerShell $($PSVersionTable.PSVersion))"
     }
     $options = @{ SelfTest = $SelfTest; Wizard = $Wizard; GatewayUri = $GatewayUri }
+    if (-not $SelfTest) {
+        $options.ReleaseProof = (Get-FileHash -LiteralPath (Join-Path $Directory 'Catalog/release-files.json') -Algorithm SHA256).Hash
+        if ($ManifestSha256 -and $options.ReleaseProof -ine $ManifestSha256) { throw 'Контрольная сумма манифеста изменилась.' }
+    }
     if ($StateRoot) { $options.StateRoot = $StateRoot }
     if ($ExpectedRevision) { $options.Revision = $ExpectedRevision }
     if ($LocalRevision) { $options.Revision = $LocalRevision }
@@ -133,10 +187,11 @@ if (-not $ExpectedRevision) {
     return
 }
 if (-not $ManifestSha256 -and -not [IO.File]::Exists($localManifest)) { throw 'Для сетевого запуска требуется SHA-256 доверенного манифеста.' }
-$base = Get-YtfReleaseStorage
+$base = Get-YtfReleaseStorage $ExpectedRevision $InstallRoot
 $destination = Join-Path $base $ExpectedRevision
 Assert-YtfInstallPath $destination
 $cachedManifest = Join-Path $destination 'Catalog/release-files.json'
+
 if (Test-Path -LiteralPath $destination) {
     $manifest = if ($ManifestSha256) { Read-YtfReleaseManifest $cachedManifest } else { Read-YtfReleaseManifest $localManifest }
     Start-YtfRelease $destination
@@ -158,11 +213,11 @@ try {
     $staging = Join-Path $base ('.staging-' + [guid]::NewGuid().ToString('N'))
     $manifestPath = Join-Path $staging 'Catalog/release-files.json'
     $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $manifestPath))
-    if ([IO.File]::Exists($localManifest)) { [IO.File]::Copy($localManifest, $manifestPath) }
-    else { Get-YtfReleaseData "$gateway/rc1/$ExpectedRevision/manifest.json" $manifestPath 16KB }
+    if (-not $ManifestSha256 -and [IO.File]::Exists($localManifest)) { [IO.File]::Copy($localManifest, $manifestPath) }
+    else { Get-YtfReleaseData "$gateway/rc2/$ExpectedRevision/manifest.json" $manifestPath 16KB }
     $manifest = Read-YtfReleaseManifest $manifestPath
     $transfer = Join-Path $staging 'bundle.download'
-    Get-YtfReleaseData "$gateway/rc1/$ExpectedRevision/bundle.json" $transfer 1MB
+    Get-YtfReleaseData "$gateway/rc2/$ExpectedRevision/bundle.json" $transfer 1MB
     $bundle = Get-Content -LiteralPath $transfer -Raw -Encoding UTF8 | ConvertFrom-Json
     [IO.File]::Delete($transfer)
     if ($bundle.revision -cne $ExpectedRevision -or $bundle.version -cne $manifest.Version -or

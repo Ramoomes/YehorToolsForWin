@@ -22,7 +22,7 @@ const appCodes = new Set([
   "process-started", "launch-failed", "not-found", "unexpected", "unsupported", "requires-admin", "prepare-failed", "restart-required",
 ]);
 const releases = new Map([
-  ["0.1.0-alpha.3", alpha3Operations], ["0.1.0-alpha.4", alpha4Operations], ["0.1.0-alpha.5", alpha5Operations], ["0.1.0-alpha.6", alpha6Operations], ["0.1.0-rc.1", alpha6Operations],
+  ["0.1.0-alpha.3", alpha3Operations], ["0.1.0-alpha.4", alpha4Operations], ["0.1.0-alpha.5", alpha5Operations], ["0.1.0-alpha.6", alpha6Operations], ["0.1.0-rc.1", alpha6Operations], ["0.1.0-rc.2", alpha6Operations],
 ]);
 const statuses = {
   applied: new Set(["verified"]),
@@ -32,7 +32,7 @@ const statuses = {
 const uuid = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 function sanitizeCatalogReport(report, revision) {
-  if (!report || report.kind !== "catalog" || report.consent !== true || !["0.1.0-alpha.6", "0.1.0-rc.1"].includes(report.version) ||
+  if (!report || report.kind !== "catalog" || report.consent !== true || !["0.1.0-alpha.6", "0.1.0-rc.1", "0.1.0-rc.2"].includes(report.version) ||
       typeof report.id !== "string" || !uuid.test(report.id) || typeof revision !== "string" ||
       !/^[a-f0-9]{40}$/.test(revision) || report.revision !== revision || !["x64", "x86"].includes(report.arch) ||
       !Number.isInteger(report.build) || report.build < 10240 || report.build >= 22000 ||

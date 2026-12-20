@@ -3,18 +3,19 @@
 }
 
 function New-YtfWizardSession($Platform, [string]$Owner, [string]$Revision, [string]$Preset, [string]$Purpose,
-    [string]$Library, [object[]]$Selection, [object[]]$Applications, $Before, $Maintenance, [string]$BootToken) {
+    [string]$Library, [object[]]$Selection, [object[]]$Applications, $Before, $Maintenance, [string]$BootToken, [object[]]$Findings) {
     $families = @{}
     foreach ($app in $Applications) {
         if ($families.ContainsKey($app.family)) { throw 'Выберите одну программу каждой категории.' }
         $families[$app.family] = $true
     }
     [pscustomobject]@{
-        Schema = 2; Version = '0.1.0-rc.1'; Id = [guid]::NewGuid().ToString('N'); Owner = $Owner; Revision = $Revision
+        Schema = 2; Version = '0.1.0-rc.2'; Id = [guid]::NewGuid().ToString('N'); Owner = $Owner; Revision = $Revision
         StartedUtc = [DateTime]::UtcNow.ToString('o'); Arch = $Platform.Architecture; Build = $Platform.Build
         Preset = $Preset; Purpose = $Purpose; Library = [IO.Path]::GetFullPath($Library)
         Phase = 'Prepared'; Before = $Before; Operations = @(); ReportId = [guid]::NewGuid().ToString()
         Maintenance = $Maintenance; BootToken = $BootToken
+        Findings = @($Findings | Select-Object -First 24 Id,Evidence,Message)
         Rules = @(foreach ($item in $Selection) {
             [pscustomobject]@{ Id = $item.Rule.Id; Revision = $item.Rule.RuleRevision; Before = $item.Current }
         })
@@ -29,7 +30,7 @@ function Read-YtfWizard([string]$Path, $Platform, [string]$Owner, [string]$Revis
     if ((Get-Item -LiteralPath $Path).Length -gt 256KB) { throw 'Журнал мастера превышает предел.' }
     $session = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
     $recognized = ($session.Schema -eq 1 -and $session.Version -ceq '0.1.0-alpha.6') -or
-        ($session.Schema -eq 2 -and $session.Version -ceq '0.1.0-rc.1')
+        ($session.Schema -eq 2 -and $session.Version -cin '0.1.0-rc.1','0.1.0-rc.2')
     if (-not $recognized -or $session.Owner -cne $Owner -or
         $session.Arch -cne $Platform.Architecture -or $session.Build -ne $Platform.Build -or
         $session.Id -notmatch '^[0-9a-f]{32}$' -or $session.ReportId -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or
@@ -51,7 +52,7 @@ function Read-YtfWizard([string]$Path, $Platform, [string]$Owner, [string]$Revis
         throw 'Неверная запись обслуживания в журнале мастера.'
     }
     $session | Add-Member -NotePropertyName DifferentRelease -NotePropertyValue (
-        $session.Version -ne '0.1.0-rc.1' -or $session.Revision -cne $Revision) -Force
+        $session.Version -ne '0.1.0-rc.2' -or $session.Revision -cne $Revision) -Force
     return $session
 }
 
@@ -176,7 +177,7 @@ function Resume-YtfWizard($Session, [string]$Path, [string]$SetupState, $Platfor
                     $item.Status = 'error'
                 }
             }
-            Write-Host "$($item.Id) | $($item.Status) | $($item.Code)"
+            Write-YtfStatusLine "$($item.Id) | $(Get-YtfUiStatus $item.Status) | $(Get-YtfUiStatus $item.Code)" $item.Status
             Save-YtfWizard $Path $Session
         }
         $Session.Phase = 'Measuring'
@@ -215,6 +216,9 @@ function Save-YtfWizardResult($Session, [string]$SetupState, $Platform, $After, 
         $extra = [ordered]@{
             SessionId = $Session.Id; Preset = $Session.Preset; Purpose = $Session.Purpose
             Applications = @($Session.Apps | Select-Object Id,Status,Code)
+            PlannedRules = @($Session.Rules | ForEach-Object Id)
+            Findings = @($Session.Findings | Select-Object -First 24 Id,Evidence,Message)
+            PendingReboot = [bool](@($Session.Apps | Where-Object Status -eq 'waiting-reboot').Count)
             Maintenance = $(if ($Session.Maintenance) { $Session.Maintenance | Select-Object Drive,Action,Status,Code })
             StartedUtc = $Session.StartedUtc; Outcome = $Outcome
         }
@@ -223,7 +227,36 @@ function Save-YtfWizardResult($Session, [string]$SetupState, $Platform, $After, 
     return $report
 }
 
-function Start-YtfWizard([string]$State, [string]$Library, $Platform, [string]$Revision, $Catalog, [scriptblock]$SelectApps) {
+function Get-YtfWizardEstimate([object[]]$Applications, [object[]]$Selection, $Maintenance, [string]$Architecture) {
+    $downloads = 0L
+    $library = 0L
+    $system = 0L
+    $installerCount = 0
+    foreach ($app in $Applications) {
+        $bytes = [long]$app.variants.$Architecture.bytes
+        $downloads += $bytes
+        if ($app.kind -eq 'zip') { $library += 3 * $bytes }
+        else {
+            $library += $bytes
+            $system += [long]$app.systemMiB * 1MB
+            $installerCount++
+        }
+    }
+    if ($Applications.Count) { $library += 32MB }
+    [pscustomobject]@{
+        DownloadBytes = $downloads; LibraryBytes = $library; SystemBytes = $system
+        InstallerCount = $installerCount
+        RequiresAdmin = [bool]($installerCount -or $Maintenance -or @($Selection | Where-Object { $_.Rule.Access -eq 'Administrator' }).Count)
+        ConditionalCount = @($Selection | Where-Object { $_.Rule.Risk -eq 'conditional' }).Count
+    }
+}
+
+function Test-YtfWizardSpace($Estimate, [long]$LibraryFree, [long]$SystemFree, [bool]$SameVolume) {
+    if ($SameVolume) { return ($LibraryFree -ge ($Estimate.LibraryBytes + $Estimate.SystemBytes)) }
+    return ($LibraryFree -ge $Estimate.LibraryBytes -and $SystemFree -ge $Estimate.SystemBytes)
+}
+
+function Start-YtfWizard([string]$State, [string]$Library, $Platform, [string]$Revision, $Catalog, [scriptblock]$SelectApps, [switch]$CanElevate) {
     if ($Platform.Build -ne 19045) { throw 'Комплексный мастер предназначен для Windows 10 22H2 (сборка 19045).' }
     $setupState = Join-Path $State 'Setup'
     [void][IO.Directory]::CreateDirectory($State)
@@ -238,7 +271,7 @@ function Start-YtfWizard([string]$State, [string]$Library, $Platform, [string]$R
         $adapter = $null
         $diagnostics = $null
         if ($session -and $session.Phase -notin 'Complete','Cancelled') {
-            Write-Host "Незавершённая настройка | $($session.Phase) | $($session.Purpose)"
+            Write-YtfConsoleLine "Незавершённая настройка | $(Get-YtfUiStatus $session.Phase) | $($session.Purpose)"
             Write-Host ("Настройки: " + ($session.Rules.Id -join ', '))
             Write-Host ("Программы: " + ($session.Apps.Id -join ', '))
             $choice = Read-Host 'Введите 1 для продолжения, 2 для отмены оставшихся операций или Enter для выхода'
@@ -256,8 +289,21 @@ function Start-YtfWizard([string]$State, [string]$Library, $Platform, [string]$R
             }
             if ($choice -ne '1') { return }
             if ($session.DifferentRelease) { throw 'Продолжите этот план из исходного выпуска или отмените остаток в текущем мастере.' }
+            if (-not $Platform.IsAdmin) {
+                $adminRules = @(Get-YtfRules | Where-Object Access -eq 'Administrator' | ForEach-Object Id)
+                $adminApps = @($Catalog | Where-Object { $_.kind -in 'msi','exe' } | ForEach-Object id)
+                $pendingAdmin = ($session.Phase -in 'Prepared','Optimizing','Maintaining' -and $session.Maintenance) -or
+                    ($session.Phase -in 'Prepared','Optimizing' -and @($session.Rules | Where-Object Id -in $adminRules).Count) -or
+                    @($session.Apps | Where-Object { $_.Status -in 'pending','downloading','running' -and $_.Id -in $adminApps }).Count
+                if ($pendingAdmin) {
+                    Write-YtfConsoleLine 'Для продолжения сохранённого плана нужны права администратора.' Yellow
+                    if ($CanElevate -and (Read-Host 'А — открыть мастер через UAC. Enter — выйти') -in 'А','A') { return 'elevate' }
+                    return
+                }
+            }
         } else {
             $preferences = Get-YtfPreferences $setupState
+            Write-YtfWizardStage 1 'Диагностика'
             $diagnostics = Get-YtfDiagnostics $Platform $preferences.Purpose
             $purpose = $preferences.Purpose
             if ($purpose -eq 'General' -and $diagnostics.PurposeHint.Purpose -in 'Media','Office','Gaming') {
@@ -265,18 +311,23 @@ function Start-YtfWizard([string]$State, [string]$Library, $Platform, [string]$R
                 Write-Host "Обнаружен профиль $purpose. $($diagnostics.PurposeHint.Evidence -join ", ")"
             }
             Show-YtfDiagnostics $diagnostics
+            Write-YtfWizardStage 2 'Назначение компьютера'
             Write-Host '[1] General  [2] Media  [3] Office  [4] Gaming'
             $requested = Read-Host "Назначение. Enter оставляет $purpose"
             switch ($requested) { '1' { $purpose = 'General' }; '2' { $purpose = 'Media' }; '3' { $purpose = 'Office' }; '4' { $purpose = 'Gaming' } }
             $preset = $preferences.Preset
             $recommended = (Get-YtfRecommendation $diagnostics $purpose).Preset
             if ($preset -eq 'Auto') { $preset = $recommended }
+            Write-YtfWizardStage 3 'Профиль оптимизации'
             Write-Host '[1] Standard  [2] Lightweight  [3] Legacy  [4] Custom  [5] По диагностике'
             $chosen = Read-Host "Пресет. Enter оставляет $preset"
             switch ($chosen) { '1' { $preset = 'Standard' }; '2' { $preset = 'Lightweight' }; '3' { $preset = 'Legacy' }; '4' { $preset = 'Custom' }; '5' { $preset = $recommended } }
             $diagnostics.Recommendation = Get-YtfRecommendation $diagnostics $purpose
             $adapter = New-YtfAdapter
             $cachedPlan = @(New-YtfPlan $Platform $preset $purpose $adapter $diagnostics)
+            Write-YtfWizardStage 4 'Настройки Windows'
+            $lockedRules = @($cachedPlan | Where-Object { $_.Status -eq 'requires-admin' -and $_.Relevant }).Count
+            if ($lockedRules) { Write-YtfConsoleLine "Действий с ограниченным доступом: $lockedRules" Yellow }
             $candidate = @(Select-YtfPlan $cachedPlan -AllowCancel -UseRecommendations)
             if ($candidate -contains 'cancelled') { return }
             $selection = @(
@@ -288,20 +339,46 @@ function Start-YtfWizard([string]$State, [string]$Library, $Platform, [string]$R
                     $item
                 }
             )
+            Write-YtfWizardStage 5 'Обслуживание накопителя'
             $maintenance = Select-YtfWizardMaintenance $Platform $diagnostics $preset
+            if (-not $maintenance) { Write-Host 'Обслуживание пропущено.' }
+            Write-YtfWizardStage 6 'Программы'
             $Library = Select-YtfWizardLibrary $Library
             $apps = @(& $SelectApps $Catalog $preset $purpose $Library)
             if ($apps -contains 'cancelled') { return }
-            if (-not $maintenance -and -not ($selection.Count + $apps.Count)) { Write-Host 'Действия не выбраны.'; return }
+            Write-YtfWizardStage 7 'Итоговый план'
+            $estimate = Get-YtfWizardEstimate $apps $selection $maintenance $Platform.Architecture
+            Write-Host "Настройки: $($selection.Count) | Программы: $($apps.Count) | Условные настройки: $($estimate.ConditionalCount)"
             if ($selection.Count) { Show-YtfPlan $selection }
             foreach ($app in $apps) {
-                Write-Host "$($app.name) $($app.version) | $($app.kind) | $([Math]::Round($app.variants.($Platform.Architecture).bytes / 1MB, 1)) МиБ"
+                Write-Host "  $($app.name) $($app.version) | $([Math]::Round($app.variants.($Platform.Architecture).bytes / 1MB, 1)) МиБ"
             }
-            if ($maintenance) { Write-Host "Обслуживание $($maintenance.Drive): $($maintenance.Action). Операция без автоматического отката." }
-            Write-Host "Загрузки и портативные программы: $Library. Firefox и LibreOffice используют системную папку."
-            Write-Host 'Установки программ удаляются отдельно через Windows или удалением портативной копии. Откат YehorSetup восстанавливает настройки Windows.'
-            if ((Read-Host 'Введите 1 для подтверждения всего плана') -ne '1') { return }
-            $session = New-YtfWizardSession $Platform $owner $Revision $preset $purpose $Library $selection $apps $diagnostics.Metrics $maintenance (Get-YtfBootToken)
+            if ($maintenance) {
+                Write-YtfConsoleLine "Обслуживание $($maintenance.Drive): $(Get-YtfUiStatus $maintenance.Action). Автоматического отката нет." Yellow
+            }
+            if ($apps.Count) {
+                Write-Host "Загрузка: $([Math]::Ceiling($estimate.DownloadBytes / 1MB)) МиБ | Библиотека: $Library"
+                Write-Host "Ориентир по месту: $([Math]::Ceiling($estimate.LibraryBytes / 1MB)) МиБ в библиотеке, $([Math]::Ceiling($estimate.SystemBytes / 1MB)) МиБ на системном диске."
+                Write-Host 'Удаление программ выполняется отдельно. Автоматического отката установок нет.'
+                if ($estimate.InstallerCount) { Write-YtfConsoleLine 'Установщик может запросить перезагрузку.' Yellow }
+                $libraryDisk = Get-YtfLibraryDisk $Library
+                $systemDisk = Get-YtfLibraryDisk $env:SystemRoot
+                if (-not (Test-YtfWizardSpace $estimate $libraryDisk.AvailableFreeSpace $systemDisk.AvailableFreeSpace ($libraryDisk.Name -eq $systemDisk.Name))) {
+                    throw 'Недостаточно места для выбранных программ. Выберите другой диск или меньше программ.'
+                }
+            }
+            if ($estimate.RequiresAdmin) { Write-Host 'Выбранный план требует прав администратора.' }
+            $selectedActions = [bool]($maintenance -or ($selection.Count + $apps.Count))
+            if (-not $selectedActions) { Write-Host 'Действия не выбраны.' }
+            $prompt = if ($selectedActions) { 'Введите 1 для подтверждения. Enter — выход' } else { 'Enter — выход' }
+            if ($CanElevate -and -not $Platform.IsAdmin) {
+                Write-YtfConsoleLine 'Для закрытых действий можно заново построить план с правами администратора. Текущий выбор не применяется.' Yellow
+                $prompt += ', А — открыть новый мастер через UAC'
+            }
+            $confirmation = Read-Host $prompt
+            if ($CanElevate -and -not $Platform.IsAdmin -and $confirmation -in 'А','A') { return 'elevate' }
+            if (-not $selectedActions -or $confirmation -ne '1') { return }
+            $session = New-YtfWizardSession $Platform $owner $Revision $preset $purpose $Library $selection $apps $diagnostics.Metrics $maintenance (Get-YtfBootToken) $diagnostics.Findings
             Save-YtfWizard $path $session
         }
         if (-not $diagnostics -and $session.Phase -in 'Prepared','Optimizing') { $diagnostics = Get-YtfDiagnostics $Platform $session.Purpose }
@@ -317,8 +394,10 @@ function Start-YtfWizard([string]$State, [string]$Library, $Platform, [string]$R
             Retry = { param($app) (Read-Host "Установка $($app.name) прервалась. Введите 1, если хотите повторить") -eq '1' }
             Measure = { param($run) (Get-YtfDiagnostics $Platform $run.Purpose).Metrics }
         }
+        if ($session.Phase -in 'Prepared','Optimizing') { Write-YtfWizardStage 8 'Проверка плана и резервное копирование перед изменениями' }
+        Write-YtfWizardStage 9 'Выполнение'
         $report = Resume-YtfWizard $session $path $setupState $Platform $adapter $Catalog $services
-        if ($report) { Show-YtfRun $report }
+        if ($report) { Write-YtfWizardStage 10 'Итоговый отчёт'; Show-YtfRun $report }
     } finally { $lock.Dispose() }
 }
 
@@ -332,17 +411,22 @@ function Select-YtfWizardLibrary([string]$Default) {
     $defaultDrive = [IO.Path]::GetPathRoot($Default)
     $drives = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady })
     if ($drives.Count -lt 2) { return $Default }
+    $defaultDisk = $drives | Where-Object Name -eq $defaultDrive | Select-Object -First 1
+    if ($defaultDisk -and $defaultDisk.AvailableFreeSpace -ge 8GB) { return $Default }
     $alternatives = @($drives | Where-Object Name -ne $defaultDrive | Sort-Object AvailableFreeSpace -Descending)
-    $defaultDisk = @($drives | Where-Object Name -eq $defaultDrive) | Select-Object -First 1
-    if ($defaultDisk -and $defaultDisk.AvailableFreeSpace -ge 3GB) { return $Default }
+    if (-not $alternatives.Count -or ($defaultDisk -and $alternatives[0].AvailableFreeSpace -le $defaultDisk.AvailableFreeSpace)) { return $Default }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try { $directory = Join-Path 'YehorToolsForWin' ($identity.User.Value + '/Library') }
+    finally { $identity.Dispose() }
     Write-Host "Текущая библиотека: $Default"
     for ($i = 0; $i -lt $alternatives.Count; $i++) {
         Write-Host "[$($i + 1)] $($alternatives[$i].Name) — $([Math]::Round($alternatives[$i].AvailableFreeSpace / 1GB, 1)) ГиБ свободно"
     }
+    $answer = Read-Host 'Enter — диск с наибольшим запасом, 0 — текущий диск, номер — выбор'
+    if (-not $answer) { return (Join-Path $alternatives[0].Name $directory) }
     $selected = 0
-    if ([int]::TryParse((Read-Host 'Выберите другой диск для библиотеки или Enter для текущего'), [ref]$selected) -and
-        $selected -ge 1 -and $selected -le $alternatives.Count) {
-        return (Join-Path $alternatives[$selected - 1].Name 'YehorToolsForWin/Library')
+    if ([int]::TryParse($answer, [ref]$selected) -and $selected -ge 1 -and $selected -le $alternatives.Count) {
+        return (Join-Path $alternatives[$selected - 1].Name $directory)
     }
     return $Default
 }

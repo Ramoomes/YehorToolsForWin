@@ -4,11 +4,13 @@ param(
     [ValidatePattern('^[a-f0-9]{40}$')][string]$Revision = ('0' * 40),
     [switch]$SelfTest,
     [switch]$Wizard,
+    [switch]$EnableReports,
     [string]$StateRoot,
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ReleaseProof,
     [uri]$GatewayUri = 'https://yehortools-gateway.ordo-bot.workers.dev'
 )
 $ErrorActionPreference = 'Stop'
-$version = '0.1.0-rc.1'
+$version = '0.1.0-rc.2'
 if (-not $GatewayUri.IsAbsoluteUri -or $GatewayUri.Scheme -ne 'https' -or -not $GatewayUri.Host -or
     $GatewayUri.AbsolutePath -ne '/' -or $GatewayUri.UserInfo -or $GatewayUri.Query -or $GatewayUri.Fragment) {
     throw 'Адрес шлюза должен быть HTTPS-адресом без пути, параметров и учётных данных.'
@@ -23,6 +25,7 @@ if ($SelfTest) {
 . (Join-Path $PSScriptRoot 'Setup/Platform.ps1')
 . (Join-Path $PSScriptRoot 'Setup/Adapters.ps1')
 . (Join-Path $PSScriptRoot 'Setup/Startup.ps1')
+. (Join-Path $PSScriptRoot 'Setup/Console.ps1')
 $platform = Get-YtfPlatform
 $build = $platform.Build
 $arch = $platform.Architecture
@@ -38,7 +41,7 @@ $root = Join-Path $state 'Library'
 $results = New-Object 'System.Collections.Generic.List[object]'
 $reportEnabled = $false
 Write-Host "YehorToolsForWin $version | Windows 10 $arch (build $build)"
-if (-not $Wizard -and $Revision -ne ('0' * 40)) {
+if ($EnableReports -and -not $Wizard -and $Revision -ne ('0' * 40)) {
     Write-Host 'При согласии новые и ожидающие отчёты каталога попадут в очередь для закрытого GitHub.'
     Write-Host 'В отчёте версия, сборка, разрядность, операции и коды ошибок.'
     $reportEnabled = (Read-Host 'Введите 1 для согласия. Enter — только локальные отчёты') -eq '1'
@@ -61,13 +64,14 @@ function Select-Apps($Apps, [switch]$Wizard, [string]$Preset = 'Auto', [string]$
     try {
         while ($true) {
             Clear-Host
-            Write-Host 'YEHORTOOLS — выбор программ'
+            $selectedCount = @($chosen.Values | Where-Object { $_ }).Count
+            Write-YtfConsoleLine "YehorTools | Выбор программ | выбрано $selectedCount из $($Apps.Count)"
             for ($i=0; $i -lt $Apps.Count; $i++) {
                 $mark = if ($rows[$i].Status -eq 'installed') { '=' } elseif ($rows[$i].Status -ne 'ready') { '!' } elseif ($chosen[$i]) { 'x' } else { ' ' }
                 $cursor = if ($i -eq $pos) { '>' } else { ' ' }
-                Write-Host "$cursor [$mark] $($Apps[$i].category) | $($Apps[$i].name) $($Apps[$i].version) | $([Math]::Round($rows[$i].Asset.bytes / 1MB, 1)) МиБ | $($rows[$i].Status)$(if ($rows[$i].Recommended) { ' | по профилю' })"
+                Write-YtfStatusLine "$cursor [$mark] $($Apps[$i].name) $($Apps[$i].version) | $([Math]::Round($rows[$i].Asset.bytes / 1MB, 1)) МиБ | $(Get-YtfUiStatus $rows[$i].Status)$(if ($rows[$i].Recommended) { ' | по профилю' })" $rows[$i].Status
             }
-            Write-Host $Apps[$pos].description
+            Write-Host "$($Apps[$pos].category) | $($Apps[$pos].description)"
             Write-Host $Apps[$pos].requirements
             if ($rows[$pos].ExistingAlternative) { Write-Host ('Уже доступно: ' + $rows[$pos].ExistingAlternative) }
             Write-Host 'Стрелки ↑/↓ — выбор | Пробел — отметить/снять | Enter — готово | Esc — назад'
@@ -82,7 +86,7 @@ function Select-Apps($Apps, [switch]$Wizard, [string]$Preset = 'Auto', [string]$
         }
     } catch {
         Write-Host 'Клавиатурное меню недоступно. Введите номера через запятую.'
-        for ($i=0; $i -lt $Apps.Count; $i++) { Write-Host "$($i+1). $($Apps[$i].category) | $($Apps[$i].name) | $($rows[$i].Status)" }
+        for ($i=0; $i -lt $Apps.Count; $i++) { Write-Host "$($i+1). $($Apps[$i].category) | $($Apps[$i].name) | $(Get-YtfUiStatus $rows[$i].Status)" }
         $defaults = @(for ($i=0; $i -lt $Apps.Count; $i++) { if ($chosen[$i]) { [string]($i+1) } })
         $answer = Read-Host "Номера через запятую. Enter оставляет [$($defaults -join ', ')], 0 без программ, X для отмены"
         if ($Wizard -and $answer -eq 'X') { return 'cancelled' }
@@ -92,7 +96,7 @@ function Select-Apps($Apps, [switch]$Wizard, [string]$Preset = 'Auto', [string]$
 }
 function Install-App($App) {
     $result = Install-YtfApplication $App $root $platform
-    Write-Host "$($App.name) | $($result.Status) | $($result.Code)"
+    Write-YtfStatusLine "$($App.name) | $(Get-YtfUiStatus $result.Status) | $(Get-YtfUiStatus $result.Code)" $result.Status
     Add-Result $App.id 'install' $result.Status $result.Code
 }
 function Send-Pending {
@@ -139,15 +143,82 @@ function Save-Report {
     }
     $results.Clear()
 }
+function Start-YtfElevatedWizard {
+    if (-not $ReleaseProof -or $platform.IsAdmin) { return }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        $configuration = @{
+            Directory = $PSScriptRoot; State = $state; Gateway = $gateway
+            Revision = $Revision; ManifestHash = $ReleaseProof; Sid = $identity.User.Value
+        } | ConvertTo-Json -Compress
+    } finally { $identity.Dispose() }
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($configuration))
+    $template = @'
+$ErrorActionPreference = 'Stop'
+$settings = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__CONFIGURATION__')) | ConvertFrom-Json
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+try {
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if ($identity.User.Value -cne $settings.Sid -or -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Для продолжения нужны права администратора той же учётной записи.'
+    }
+} finally { $identity.Dispose() }
+function Assert-ReleasePath([string]$Path) {
+    for ($cursor = $Path; $cursor; $cursor = Split-Path -Parent $cursor) {
+        $item = Get-Item -LiteralPath $cursor -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Папка перенаправлена.' }
+    }
+}
+$locks = New-Object 'System.Collections.Generic.List[System.IO.FileStream]'
+try {
+    Assert-ReleasePath $settings.State
+    $manifestPath = Join-Path $settings.Directory 'Catalog/release-files.json'
+    Assert-ReleasePath $manifestPath
+    $stream = [IO.File]::Open($manifestPath, 'Open', 'Read', 'Read')
+    $locks.Add($stream)
+    if ($stream.Length -gt 16KB -or (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ine $settings.ManifestHash) {
+        throw 'Манифест изменился перед повышением прав.'
+    }
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($entry in $manifest.Files.PSObject.Properties) {
+        if ($entry.Name -cnotmatch '^(?:[A-Za-z][A-Za-z0-9-]*/)?[A-Za-z][A-Za-z0-9.-]*\.(?:ps1|json)$') { throw 'Неверный путь в манифесте.' }
+        $path = Join-Path $settings.Directory $entry.Name
+        Assert-ReleasePath $path
+        $stream = [IO.File]::Open($path, 'Open', 'Read', 'Read')
+        $locks.Add($stream)
+        if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ine $entry.Value) {
+            throw "Файл выпуска изменился: $($entry.Name)"
+        }
+    }
+    & (Join-Path $settings.Directory 'Launcher.ps1') -Wizard -StateRoot $settings.State -Revision $settings.Revision -GatewayUri $settings.Gateway
+} catch {
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    $null = Read-Host 'Нажмите Enter для выхода'
+    exit 1
+} finally {
+    foreach ($stream in $locks) { $stream.Dispose() }
+}
+'@
+    $command = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($template.Replace('__CONFIGURATION__',$encoded)))
+    $executable = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/powershell.exe'
+    try {
+        $child = Start-Process -FilePath $executable -ArgumentList @('-NoProfile','-ExecutionPolicy','RemoteSigned','-EncodedCommand',$command) -Verb RunAs -Wait -PassThru
+        if ($child.ExitCode) { Write-YtfConsoleLine 'Мастер с повышенными правами завершился с ошибкой.' Yellow }
+    } catch {
+        Write-YtfConsoleLine 'Не удалось открыть мастер с повышенными правами. Обычный режим остаётся доступным.' Yellow
+    }
+}
+
 function Invoke-YtfWizardFromMenu {
     try {
-        foreach ($module in @('Engine','Catalog','Diagnostics','Console','Reports','Maintenance','Wizard')) {
+        foreach ($module in @('Engine','Catalog','Diagnostics','Reports','Maintenance','Wizard')) {
             . (Join-Path $PSScriptRoot "Setup/$module.ps1")
         }
-        Start-YtfWizard $state $root $platform $Revision $catalog {
+        $wizardResult = Start-YtfWizard $state $root $platform $Revision $catalog {
             param($apps,$preset,$purpose,$library)
             Select-Apps $apps -Wizard -Preset $preset -Purpose $purpose -LibraryRoot $library
-        }
+        } -CanElevate:([bool]$ReleaseProof)
+        if ($wizardResult -contains 'elevate') { Start-YtfElevatedWizard }
     } catch { Write-Host $_.Exception.Message -ForegroundColor Yellow }
 }
 try {
@@ -155,7 +226,7 @@ try {
     if ($Wizard) { Invoke-YtfWizardFromMenu }
     while ($true) {
         Write-Host ''
-        Write-Host "YEHORTOOLS | $root"
+        Write-YtfConsoleLine "YehorTools | Библиотека $root"
         Write-Host '[1] Выбрать программы  [2] Запустить программу  [3] Папка библиотеки'
         Write-Host '[4] Отчёты  [5] Оптимизация и обслуживание'
         Write-Host '[6] Комплексная настройка  [7] Быстрая диагностика  [8] История и восстановление'

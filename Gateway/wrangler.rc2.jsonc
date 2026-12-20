@@ -1,0 +1,11 @@
+{
+  "name": "yehortools-rc2-delivery",
+  "compatibility_date": "2026-12-19",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./.rc2-public",
+    "html_handling": "none",
+    "not_found_handling": "none"
+  }
+}

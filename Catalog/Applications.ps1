@@ -118,7 +118,7 @@ function Receive-YtfPackage([uri]$Uri, [string]$Path, [long]$Bytes) {
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false
     $client = [Net.Http.HttpClient]::new($handler)
-    $client.DefaultRequestHeaders.UserAgent.ParseAdd('YehorToolsForWin/0.1.0-rc.1')
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('YehorToolsForWin/0.1.0-rc.2')
     $maxMinutes = [Math]::Min(120, [Math]::Max(10, [Math]::Ceiling($Bytes / 64KB / 60) + 3))
     $timer = [Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes($maxMinutes))
     $idle = [Threading.CancellationTokenSource]::CreateLinkedTokenSource($timer.Token, [Threading.CancellationToken]::None)

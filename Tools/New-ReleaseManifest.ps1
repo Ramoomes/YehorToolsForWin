@@ -11,6 +11,6 @@ foreach ($path in @(
 )) {
     $files[$path] = (Get-FileHash -LiteralPath (Join-Path $root $path) -Algorithm SHA256).Hash.ToLowerInvariant()
 }
-$manifest = [ordered]@{ Version = '0.1.0-rc.1'; Files = $files }
+$manifest = [ordered]@{ Version = '0.1.0-rc.2'; Files = $files }
 $contents = ($manifest | ConvertTo-Json -Depth 4) -replace '\r\n', "`n"
 [IO.File]::WriteAllText((Join-Path $root 'Catalog/release-files.json'), ($contents + "`n"), (New-Object Text.UTF8Encoding($false)))

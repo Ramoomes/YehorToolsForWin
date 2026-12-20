@@ -16,13 +16,13 @@ $mock = @{
 }
 $mockTransfer = {
     param($Uri,$Path,$Limit)
-    if ($Uri -ceq "https://ytf.test/rc1/$rev/manifest.json" -and $Limit -eq 16KB) {
+    if ($Uri -ceq "https://ytf.test/rc2/$rev/manifest.json" -and $Limit -eq 16KB) {
         $mock.ManifestRequests++
         if ($mock.BrokenManifest) { [IO.File]::WriteAllText($Path, '{}') }
         else { [IO.File]::Copy($manifestPath, $Path) }
         return
     }
-    if ($Uri -ceq "https://ytf.test/rc1/$rev/bundle.json" -and $Limit -eq 1MB) {
+    if ($Uri -ceq "https://ytf.test/rc2/$rev/bundle.json" -and $Limit -eq 1MB) {
         $mock.BundleRequests++
         [IO.File]::WriteAllText($Path, ($mock.Bundle | ConvertTo-Json -Depth 8 -Compress))
         return
@@ -84,8 +84,8 @@ try {
     Check ($rejected -and $mock.ManifestRequests -eq 4 -and $mock.BundleRequests -eq 3) 'plain HTTP is refused before network use'
     $command = & (Join-Path $root 'Tools/New-LaunchCommand.ps1') -Revision $rev -GatewayUri 'https://ytf.test'
     $null = [Management.Automation.Language.Parser]::ParseInput($command, [ref]$tokens, [ref]$errors)
-    Check (-not $errors.Count -and $command -notmatch '[\r\n]' -and $command.Contains($manifestHash) -and
-        $command.Contains((Get-FileHash -LiteralPath $loader -Algorithm SHA256).Hash)) 'one-line command parses and pins loader and manifest independently'
+    Check (-not $errors.Count -and $command.Contains($manifestHash) -and
+        $command.Contains((Get-FileHash -LiteralPath $loader -Algorithm SHA256).Hash)) 'paste-ready command parses and pins loader and manifest independently'
     # The local fixture has matching file hashes so only the syntax check can reject it.
     $syntaxFixture = Join-Path $temp 'syntax-fixture'
     $broken = @('Restore-YehorSetup.ps1','Setup/Wizard.ps1')

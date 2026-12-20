@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import worker from "../Gateway/worker.js";
+import { sanitizeSetupReport } from "../Gateway/setup-reports.js";
 const ref="a".repeat(40);
 const env={GITHUB_TOKEN:"fake",RELEASE_REF:ref,REPORT_LIMITER:{limit:async()=>({success:true})}};
 const report={id:"12345678-1234-1234-1234-123456789abc",version:"0.1.0-alpha.2",revision:ref,arch:"x64",build:19045,operations:[{app:"7zip",action:"install",status:"error",code:"msi-1603"}]};
@@ -348,6 +349,9 @@ test("RC bootstrap, manifest and bundle are pinned to the same exact SHA", async
     ["Catalog/release-files.json", readFileSync(new URL("../Catalog/release-files.json", import.meta.url))],
   ]);
   const manifest = JSON.parse(sources.get("Catalog/release-files.json"));
+  // This fixture exercises the unchanged RC1 transport, independently of the checkout's RC2 release.
+  manifest.Version = rc.RELEASE_VERSION;
+  sources.set("Catalog/release-files.json", Buffer.from(JSON.stringify(manifest)));
   for (const name of Object.keys(manifest.Files)) sources.set(name, readFileSync(new URL("../" + name, import.meta.url)));
   const requested = [];
   let inflight = 0;
@@ -384,4 +388,14 @@ test("RC bootstrap, manifest and bundle are pinned to the same exact SHA", async
   assert.equal((await worker.fetch(get("/rc1/" + alpha6Ref + "/bootstrap.ps1"), rc)).status, 503);
   assert.equal((await worker.fetch(get("/bundle-alpha6"), rc)).status, 200);
   assert.ok(requested.slice(-15).every(([, sha]) => sha === alpha6Ref));
+});
+
+test("RC2 report keeps opted-in operations and omits plan details", () => {
+  const sanitized = sanitizeSetupReport({
+    id: report.id, version: "0.1.0-rc.2", revision: rcRef, arch: "x64", build: 19045,
+    consent: true, findings: ["private diagnosis"], operations: [{ id: "transparency", status: "applied", code: "verified" }],
+  }, rcRef);
+  assert.equal(sanitized.version, "0.1.0-rc.2");
+  assert.deepEqual(sanitized.operations, [{ id: "transparency", status: "applied", code: "verified" }]);
+  assert.ok(!Object.hasOwn(sanitized, "findings"));
 });
