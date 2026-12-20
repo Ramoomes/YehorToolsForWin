@@ -17,7 +17,7 @@ $gateway = $GatewayUri.GetLeftPart([UriPartial]::Authority)
 . (Join-Path $PSScriptRoot 'Catalog/Applications.ps1')
 $catalog = @(Read-YtfAppCatalog (Join-Path $PSScriptRoot 'Catalog/apps.json'))
 if ($SelfTest) {
-    Write-Output 'Catalog OK (no installation)'
+    Write-Output "Catalog OK (no installation). Applications: $($catalog.Count)"
     return
 }
 . (Join-Path $PSScriptRoot 'Setup/Platform.ps1')

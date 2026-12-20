@@ -22,6 +22,20 @@ $invalid = @($rules | Where-Object {
 Assert-RC (-not $invalid.Count) 'all rules describe applicability, risks, verification and rollback'
 $apps = @(Read-YtfAppCatalog (Join-Path $root 'Catalog/apps.json'))
 Assert-RC (@($apps.kind | Select-Object -Unique).Count -eq 3) 'catalog includes reviewed ZIP, MSI and EXE packages'
+$catalogPath = Join-Path $root 'Catalog/apps.json'
+& {
+    function ConvertFrom-Json {
+        [CmdletBinding()]
+        param([Parameter(ValueFromPipeline = $true)][string]$InputObject)
+        process {
+            # Windows PowerShell 5.1 emits a top-level JSON array as one pipeline object.
+            [object[]]$decoded = Microsoft.PowerShell.Utility\ConvertFrom-Json -InputObject $InputObject
+            Write-Output -NoEnumerate $decoded
+        }
+    }
+    $desktopApps = @(Read-YtfAppCatalog $catalogPath)
+    Assert-RC ($desktopApps.Count -eq 8 -and ($desktopApps.id -join ',') -ceq ($apps.id -join ',')) 'catalog accepts the Windows PowerShell 5.1 JSON-array pipeline shape'
+}
 $seven = $apps | Where-Object id -eq '7zip'
 $exe = Get-YtfInstallerCommand $seven 'C:\Temp\setup.exe' 'E:\Yehor Tools\7zip'
 Assert-RC ($exe.File -ceq 'C:\Temp\setup.exe' -and $exe.Arguments -ceq '/S /D="E:\Yehor Tools\7zip"' -and
@@ -35,6 +49,21 @@ $rev = 'b' * 40
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('ytf-rc-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($temp)
 try {
+    $fixture = Join-Path $temp 'one-app.json'
+    ConvertTo-Json -InputObject @($apps[0]) -Depth 8 | Set-Content -LiteralPath $fixture -Encoding UTF8
+    $one = @(Read-YtfAppCatalog $fixture)
+    Assert-RC ($one.Count -eq 1 -and $one[0].id -ceq $apps[0].id) 'a single catalog application is counted even as a scalar JSON result'
+    Set-Content -LiteralPath $fixture -Encoding UTF8 -Value '[]'
+    $emptyRejected = $false
+    try { Read-YtfAppCatalog $fixture } catch { $emptyRejected = $_.Exception.Message -ceq 'empty-application-catalog' }
+    Assert-RC $emptyRejected 'empty catalog is refused explicitly'
+    $archiveReceived = Join-Path $temp 'never-downloaded.zip'
+    $invalidUriRejected = $false
+    try { Receive-YtfPackage 'http://localhost/fixture.zip' $archiveReceived 1 } catch {
+        $invalidUriRejected = $_.Exception.Message -ceq 'unsafe-redirect'
+    }
+    Assert-RC ($invalidUriRejected -and -not (Test-Path -LiteralPath $archiveReceived)) 'framework HTTP and linked-token setup runs before rejecting an unsafe URL without network access'
+
     $application = $apps | Where-Object id -eq 'vlc'
     $library = Join-Path $temp 'Library'
     $setup = Join-Path $temp 'Setup'
@@ -87,6 +116,8 @@ try {
     $cache = Join-Path $temp 'cache'
     $engine = (Get-Process -Id $PID).Path
     $generator = Join-Path $root 'Tools/New-OfflinePackage.ps1'
+    $generatorBytes = [IO.File]::ReadAllBytes($generator)
+    Assert-RC ([BitConverter]::ToString($generatorBytes, 0, 3) -ceq 'EF-BB-BF') 'localized offline template is decoded as UTF-8 by Windows PowerShell'
     $null = & $engine -NoProfile -NonInteractive -File $generator -Revision $rev -OutputPath $testPackage
     Assert-RC ($LASTEXITCODE -eq 0 -and [IO.File]::Exists($testPackage)) 'offline package builds in a clean PowerShell process'
     $entry = Get-Content -LiteralPath $testPackage -Raw
@@ -95,6 +126,7 @@ try {
     Assert-RC ($load -ge 0 -and $open -gt $load) 'offline entry loads the framework assembly before opening its ZIP archive'
     $output = & $engine -NoProfile -NonInteractive -File $testPackage -SelfTest -InstallRoot $cache
     Assert-RC ($LASTEXITCODE -eq 0 -and $output.Count -eq 2 -and
+        $output[0] -ceq 'Catalog OK (no installation). Applications: 8' -and
         (Test-Path -LiteralPath (Join-Path $cache "$rev/Catalog/release-files.json"))) 'offline package runs both basic checks in a clean process'
     $rerun = & $engine -NoProfile -NonInteractive -File $testPackage -SelfTest -InstallRoot $cache
     Assert-RC ($LASTEXITCODE -eq 0 -and $rerun.Count -eq 2) 'offline package reuses a verified version'

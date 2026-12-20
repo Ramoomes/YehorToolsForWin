@@ -12,7 +12,9 @@ function Test-YtfAppUri([uri]$Uri) {
 }
 
 function Read-YtfAppCatalog([string]$Path) {
-    $apps = @(Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json)
+    # Windows PowerShell can return the JSON array as a single pipeline object.
+    $decoded = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+    [object[]]$apps = $decoded
     $seen = @{}
     foreach ($app in $apps) {
         if ($app.id -notmatch '^[a-z0-9-]+$' -or $seen.ContainsKey($app.id) -or $app.kind -notin 'zip','msi','exe' -or
@@ -119,7 +121,7 @@ function Receive-YtfPackage([uri]$Uri, [string]$Path, [long]$Bytes) {
     $client.DefaultRequestHeaders.UserAgent.ParseAdd('YehorToolsForWin/0.1.0-rc.1')
     $maxMinutes = [Math]::Min(120, [Math]::Max(10, [Math]::Ceiling($Bytes / 64KB / 60) + 3))
     $timer = [Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes($maxMinutes))
-    $idle = [Threading.CancellationTokenSource]::CreateLinkedTokenSource($timer.Token)
+    $idle = [Threading.CancellationTokenSource]::CreateLinkedTokenSource($timer.Token, [Threading.CancellationToken]::None)
     $client.Timeout = [Threading.Timeout]::InfiniteTimeSpan
     try {
         for ($redirect = 0; $redirect -le 5; $redirect++) {
@@ -205,7 +207,8 @@ function Get-YtfLibraryDisk([string]$Path) {
 }
 
 function Expand-YtfPackage([string]$Path, [string]$Staging, [long]$FreeBytes = [long]::MaxValue) {
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression -ErrorAction Stop
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
     $archive = [IO.Compression.ZipFile]::OpenRead($Path)
     try {
         if ($archive.Entries.Count -gt 12000) { throw 'archive-entry-limit' }

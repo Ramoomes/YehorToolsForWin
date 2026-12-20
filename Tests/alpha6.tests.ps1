@@ -53,6 +53,7 @@ try {
         ($plan | Where-Object { $_.App.id -eq 'firefox-esr' }).Status -eq 'requires-admin' -and
         -not ($plan | Where-Object { $_.App.id -eq 'libreoffice' }).Recommended) 'Legacy Media suggests VLC and explains elevation'
     $app = @($catalog | Where-Object id -eq 'vlc')[0]
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $valid = Join-Path $temp 'valid.zip'
     $bad = Join-Path $temp 'invalid.zip'
